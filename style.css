@@ -41,6 +41,19 @@ label.f{display:block;margin:12px 0 0}label.f>span{display:block;color:var(--mu)
 .top nav a{color:var(--mu);padding:6px 11px;border-radius:7px}
 .top nav a.on,.top nav a:hover{color:var(--tx);background:var(--pan2)}
 .top .sp{flex:1}
+.um{position:relative}
+.umbtn{display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px}
+.umbtn.on{border-color:#3a4660}
+.umbtn .avatar{width:24px;height:24px;font-size:11px}
+.umbtn .chev{color:var(--mu);font-size:11px;transition:transform .15s}
+.um.open .chev{transform:rotate(180deg)}
+.umenu{display:none;position:absolute;right:0;top:calc(100% + 6px);min-width:210px;background:var(--pan);border:1px solid var(--bd);border-radius:10px;padding:6px;box-shadow:0 12px 32px rgba(0,0,0,.5);z-index:30}
+.um.open .umenu{display:block}
+.umenu a,.umenu button{display:block;width:100%;text-align:left;padding:8px 10px;border-radius:7px;color:var(--tx);background:none;border:0;cursor:pointer}
+.umenu a:hover,.umenu button:hover{background:var(--pan2)}
+.umhead{padding:6px 10px 8px;font-size:13px;border-bottom:1px solid var(--bd);margin-bottom:6px}
+.umsep{height:1px;background:var(--bd);margin:6px 0}
+.umenu .umout{color:#ff9a95}
 .wrap{max-width:1180px;margin:0 auto;padding:20px 16px 60px}
 .banner{background:#2b2410;border:1px solid #5d4a14;color:var(--ye);border-radius:var(--r);padding:14px 16px;margin-bottom:16px}
 .phead{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:16px}

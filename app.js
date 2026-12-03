@@ -157,18 +157,34 @@ function ekranLogowania() {
 }
 
 // ---------- układ po zalogowaniu ----------
+function menuKonta(aktywne) {
+  const nick = me.profile?.nick || '';
+  const zamknijMenu = () => { box.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); };
+  const btn = h('button', { class: 'btn ghost sm umbtn' + (aktywne ? ' on' : ''), 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Konto',
+    onclick: e => { e.stopPropagation(); const o = !box.classList.contains('open'); box.classList.toggle('open', o); btn.setAttribute('aria-expanded', String(o)); } },
+    h('span', { class: 'avatar' }, (nick || '?').slice(0, 1).toUpperCase()), h('span', null, nick), h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
+  const lista = h('div', { class: 'umenu', role: 'menu', onclick: zamknijMenu },
+    h('div', { class: 'umhead' }, h('div', { class: 'mu' }, 'Zalogowany jako'), h('b', null, nick)),
+    h('a', { href: '#/profil/' + me.user.id, role: 'menuitem' }, 'Mój profil'),
+    h('a', { href: '#/ustawienia', role: 'menuitem' }, 'Ustawienia'),
+    h('div', { class: 'umsep' }),
+    h('button', { class: 'umout', role: 'menuitem', onclick: async () => { await sb.auth.signOut(); location.hash = ''; } }, 'Wyloguj'));
+  const box = h('div', { class: 'um' }, btn, lista);
+  box.zamknij = zamknijMenu;
+  return box;
+}
+const zamknijMenuKonta = e => { for (const m of document.querySelectorAll('.um.open')) if (!e || e.type === 'keydown' || !m.contains(e.target)) m.zamknij(); };
+document.addEventListener('click', zamknijMenuKonta);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') zamknijMenuKonta(e); });
 function uklad(aktywny, ...tresc) {
   const link = (href, txt, k) => h('a', { href, class: aktywny === k ? 'on' : '' }, txt);
   const nav = h('nav', null,
     link('#/', 'Strona główna', 'glowna'),
-    link('#/profil/' + me.user.id, 'Mój profil', 'moj'),
     link('#/traderzy', 'Profile', 'traderzy'),
-    link('#/ustawienia', 'Ustawienia', 'ustawienia'),
     me.profile?.admin ? link('#/admin', 'Admin', 'admin') : null);
   const top = h('div', { class: 'top' }, h('a', { class: 'logo', href: '#/' }, 'Dziennik ', h('b', null, 'tradera')), nav, h('div', { class: 'sp' }),
     me.profile?.zatwierdzony ? h('button', { class: 'btn', onclick: () => formularz() }, '+ Dodaj trade') : null,
-    h('span', { class: 'mu' }, me.profile?.nick || ''),
-    h('button', { class: 'btn ghost sm', onclick: async () => { await sb.auth.signOut(); location.hash = ''; } }, 'Wyloguj'));
+    menuKonta(aktywny === 'moj' || aktywny === 'ustawienia'));
   const banner = me.profile && !me.profile.zatwierdzony
     ? h('div', { class: 'banner' }, 'Twoje konto czeka na zatwierdzenie przez administratora. Do tego czasu nie widzisz innych i nie możesz dodawać trade’ów.') : null;
   return h('div', null, top, h('div', { class: 'wrap' }, banner, ...tresc));
