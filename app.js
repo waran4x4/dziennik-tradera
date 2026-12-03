@@ -1,0 +1,449 @@
+'use strict';
+/* Dziennik tradera — wersja 1 (3.12.2026). Strona statyczna (GitHub Pages) + Supabase (logowanie, baza, zrzuty).
+   Bezpieczeństwo: klucz publiczny jest jawny z założenia — dostęp pilnują reguły RLS w bazie. Teksty użytkowników
+   wstawiane wyłącznie przez textContent (żadnego innerHTML z danymi), restrykcyjne CSP w index.html. */
+const SB_URL = 'https://vticqhkeoyaqvubsobkf.supabase.co';
+const SB_KEY = 'sb_publishable_tEsdREIEjhbjxCPD6MJ3MA_Y5vaYB5H';
+const sb = window.supabase.createClient(SB_URL, SB_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'dziennik-tradera-auth' }
+});
+const INSTR = ['US100', 'NQ', 'MNQ', 'ES', 'XAUUSD', 'EURUSD', 'GBPUSD', 'DAX'];
+const WYNIKI = [['TP', 'TP'], ['SL', 'SL'], ['BE', 'BE'], ['ręczne', 'Ręcznie']];
+const SESJE = ['Azja', 'Londyn', 'Nowy Jork', 'Popołudnie'];
+
+let me = null;          // { user, profile }
+let modalClose = null;
+
+// ---------- narzędzia DOM (bez innerHTML z danymi) ----------
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'text') e.textContent = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return e;
+}
+const $ = s => document.querySelector(s);
+function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, ms); }
+const fmt = (v, d = 2) => v == null || isNaN(v) ? '—' : Number(v).toLocaleString('pl-PL', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmtRR = v => v == null ? '—' : (v > 0 ? '+' : '') + fmt(v, 2) + 'R';
+const cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
+function plDate(iso) { if (!iso) return ''; return new Date(iso).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }); }
+function sesja(iso) {
+  if (!iso) return '';
+  const hNY = +new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
+  return hNY >= 18 ? 'Azja' : hNY < 6 ? 'Londyn' : hNY < 12 ? 'Nowy Jork' : 'Popołudnie';
+}
+const kier = t => t.typ === 'buy' ? 'long' : 'short';
+const wygrana = t => t.wynik === 'TP' || (t.wynik === 'ręczne' && (t.rr > 0 || t.zysk > 0));
+const przegrana = t => t.wynik === 'SL' || (t.wynik === 'ręczne' && (t.rr < 0 || t.zysk < 0));
+function polskiBlad(e) {
+  const m = String(e?.message || e || '');
+  if (/Invalid login credentials/i.test(m)) return 'Zły e-mail lub hasło.';
+  if (/already registered|already exists/i.test(m)) return 'Konto z tym adresem już istnieje.';
+  if (/Password should be at least|weak_password|password.*(short|length)/i.test(m)) return 'Hasło jest za słabe — minimum 10 znaków, najlepiej litery, cyfry i znak specjalny.';
+  if (/rate limit|too many/i.test(m)) return 'Za dużo prób — odczekaj chwilę.';
+  if (/Signups not allowed/i.test(m)) return 'Rejestracja jest wyłączona — poproś administratora o konto.';
+  if (/Database error saving new user/i.test(m)) return 'Nie udało się założyć konta (np. zajęty nick). Spróbuj innego nicku.';
+  if (/Failed to fetch|NetworkError/i.test(m)) return 'Brak połączenia z serwerem.';
+  if (/row-level security|violates|permission denied/i.test(m)) return 'Brak uprawnień do tej operacji.';
+  return m || 'Coś poszło nie tak.';
+}
+
+// ---------- zrzuty ----------
+async function kompresuj(file) {
+  const bmp = await createImageBitmap(file);
+  const s = Math.min(1, 1920 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  let b = await new Promise(r => c.toBlob(r, 'image/webp', 0.85));
+  if (!b || b.type !== 'image/webp') b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  if (b.size > 3 * 1024 * 1024) b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.7));
+  return b;
+}
+async function wyslijZrzut(blob) {
+  const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+  const path = `${me.user.id}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await sb.storage.from('zrzuty').upload(path, blob, { contentType: blob.type, upsert: false });
+  if (error) throw error;
+  return path;
+}
+const URLS = new Map();
+async function adresy(paths) {
+  const need = [...new Set(paths.filter(p => p && !URLS.has(p)))];
+  if (need.length) {
+    const { data } = await sb.storage.from('zrzuty').createSignedUrls(need, 3600);
+    for (const x of data || []) if (x.signedUrl) URLS.set(x.path, x.signedUrl);
+  }
+  return p => URLS.get(p) || null;
+}
+function lightbox(src) { const o = h('div', { class: 'lb', onclick: () => o.remove() }, h('img', { src, alt: 'zrzut' })); document.body.append(o); }
+
+// ---------- sesja i profil ----------
+async function wczytajMnie() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { me = null; return; }
+  const { data: profile } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+  me = { user: session.user, profile };
+}
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { me = null; URLS.clear(); route(); } });
+
+// ---------- ekran logowania / rejestracji ----------
+function ekranLogowania() {
+  let tryb = 'login';
+  const err = h('div', { class: 'err' });
+  const form = h('div');
+  const box = h('div', { class: 'authbox' },
+    h('div', { class: 'logo' }, 'Dziennik ', h('b', null, 'tradera')),
+    h('div', { class: 'sub' }, 'Zapisuj swoje trade’y i porównuj się ze znajomymi.'),
+    h('div', { class: 'tabs' },
+      h('button', { class: 'on', 'data-t': 'login', onclick: () => przelacz('login') }, 'Logowanie'),
+      h('button', { 'data-t': 'rej', onclick: () => przelacz('rej') }, 'Rejestracja')),
+    form, err);
+  function przelacz(t) { tryb = t; for (const b of box.querySelectorAll('.tabs button')) b.classList.toggle('on', b.dataset.t === t); err.textContent = ''; rysuj(); }
+  function rysuj() {
+    form.replaceChildren();
+    const email = h('input', { type: 'email', autocomplete: 'email', required: true, maxlength: 120 });
+    const pass = h('input', { type: 'password', autocomplete: tryb === 'login' ? 'current-password' : 'new-password', required: true, maxlength: 72 });
+    if (tryb === 'login') {
+      const go = h('button', { class: 'btn', onclick: async () => {
+        err.textContent = ''; go.disabled = true;
+        const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
+        go.disabled = false;
+        if (error) { err.textContent = polskiBlad(error); return; }
+        await wczytajMnie(); location.hash = '#/profil/' + me.user.id; route();
+      } }, 'Zaloguj się');
+      pass.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
+      form.append(h('label', { class: 'f' }, h('span', null, 'E-mail'), email), h('label', { class: 'f' }, h('span', null, 'Hasło'), pass), go,
+        h('div', { class: 'hint' }, 'Zostajesz zalogowany na tym urządzeniu, dopóki się nie wylogujesz.'));
+    } else {
+      const nick = h('input', { type: 'text', maxlength: 24, autocomplete: 'nickname', placeholder: '3–24 znaki: litery, cyfry, _ . -' });
+      const pass2 = h('input', { type: 'password', autocomplete: 'new-password', maxlength: 72 });
+      const kod = h('input', { type: 'text', maxlength: 40, autocomplete: 'off', placeholder: 'od administratora' });
+      const go = h('button', { class: 'btn', onclick: async () => {
+        err.textContent = '';
+        if (!/^[A-Za-z0-9_.ąćęłńóśźżĄĆĘŁŃÓŚŹŻ-]{3,24}$/.test(nick.value.trim())) { err.textContent = 'Nick: 3–24 znaki, litery, cyfry, _ . -'; return; }
+        if (pass.value.length < 10 || !/[A-Za-z]/.test(pass.value) || !/[0-9]/.test(pass.value)) { err.textContent = 'Hasło: co najmniej 10 znaków, w tym litery i cyfry.'; return; }
+        if (pass.value !== pass2.value) { err.textContent = 'Hasła się różnią.'; return; }
+        go.disabled = true;
+        const { data, error } = await sb.auth.signUp({ email: email.value.trim(), password: pass.value, options: { data: { nick: nick.value.trim(), kod_zaproszenia: kod.value.trim() } } });
+        go.disabled = false;
+        if (error) { err.textContent = polskiBlad(error); return; }
+        if (!data.session) { err.textContent = 'Konto założone — potwierdź adres e-mail i zaloguj się.'; przelacz('login'); return; }
+        await wczytajMnie(); location.hash = '#/profil/' + me.user.id; route();
+      } }, 'Załóż konto');
+      form.append(h('label', { class: 'f' }, h('span', null, 'Nick (widoczny dla innych)'), nick),
+        h('label', { class: 'f' }, h('span', null, 'E-mail'), email),
+        h('label', { class: 'f' }, h('span', null, 'Hasło (min. 10 znaków, litery i cyfry)'), pass),
+        h('label', { class: 'f' }, h('span', null, 'Powtórz hasło'), pass2),
+        h('label', { class: 'f' }, h('span', null, 'Kod zaproszenia'), kod),
+        h('div', { class: 'hint' }, 'Bez kodu konto czeka na zatwierdzenie przez administratora.'), go);
+    }
+  }
+  rysuj();
+  return h('div', { class: 'auth' }, box);
+}
+
+// ---------- układ po zalogowaniu ----------
+function uklad(aktywny, ...tresc) {
+  const link = (href, txt, k) => h('a', { href, class: aktywny === k ? 'on' : '' }, txt);
+  const nav = h('nav', null,
+    link('#/profil/' + me.user.id, 'Mój profil', 'moj'),
+    link('#/traderzy', 'Traderzy', 'traderzy'),
+    link('#/ustawienia', 'Ustawienia', 'ustawienia'),
+    me.profile?.admin ? link('#/admin', 'Zatwierdzanie', 'admin') : null);
+  const top = h('div', { class: 'top' }, h('div', { class: 'logo' }, 'Dziennik ', h('b', null, 'tradera')), nav, h('div', { class: 'sp' }),
+    me.profile?.zatwierdzony ? h('button', { class: 'btn', onclick: () => formularz() }, '+ Dodaj trade') : null,
+    h('span', { class: 'mu' }, me.profile?.nick || ''),
+    h('button', { class: 'btn ghost sm', onclick: async () => { await sb.auth.signOut(); location.hash = ''; } }, 'Wyloguj'));
+  const banner = me.profile && !me.profile.zatwierdzony
+    ? h('div', { class: 'banner' }, 'Twoje konto czeka na zatwierdzenie przez administratora. Do tego czasu nie widzisz innych i nie możesz dodawać trade’ów.') : null;
+  return h('div', null, top, h('div', { class: 'wrap' }, banner, ...tresc));
+}
+
+// ---------- statystyki ----------
+function statystyki(list) {
+  const w = list.filter(wygrana).length, l = list.filter(przegrana).length, be = list.filter(t => t.wynik === 'BE').length;
+  const rrs = list.filter(t => t.rr != null).map(t => +t.rr);
+  const suma = rrs.reduce((a, b) => a + b, 0);
+  const usd = list.filter(t => t.zysk != null && t.zysk !== 0).reduce((a, t) => a + (+t.zysk), 0);
+  return { n: list.length, w, l, be, wr: w + l ? 100 * w / (w + l) : null, suma: rrs.length ? suma : null, sr: rrs.length ? suma / rrs.length : null, usd };
+}
+function kartyStat(list) {
+  const s = statystyki(list), L = list.filter(t => t.typ === 'buy'), S = list.filter(t => t.typ === 'sell');
+  const sl = statystyki(L), ss = statystyki(S);
+  const k = (l, v, c) => h('div', { class: 'card' }, h('div', { class: 'l' }, l), h('div', { class: 'v ' + (c || '') }, v));
+  return h('div', { class: 'cards' },
+    k('Trade’y', String(s.n)),
+    k('Skuteczność (bez BE)', s.wr == null ? '—' : fmt(s.wr, 1) + '%'),
+    k('TP / SL / BE', `${s.w} / ${s.l} / ${s.be}`),
+    k('Suma RR', fmtRR(s.suma), cls(s.suma)),
+    k('Średni RR', fmtRR(s.sr), cls(s.sr)),
+    k('Long', `${sl.n} · ${sl.wr == null ? '—' : fmt(sl.wr, 0) + '%'} · ${fmtRR(sl.suma)}`, cls(sl.suma)),
+    k('Short', `${ss.n} · ${ss.wr == null ? '—' : fmt(ss.wr, 0) + '%'} · ${fmtRR(ss.suma)}`, cls(ss.suma)));
+}
+
+// ---------- profil ----------
+async function widokProfilu(uid) {
+  const app = $('#app');
+  const { data: p } = await sb.from('profiles').select('id,nick,opis,publiczny,zatwierdzony,created_at').eq('id', uid).maybeSingle();
+  if (!p) { app.replaceChildren(uklad('', h('div', { class: 'empty' }, 'Nie ma takiego profilu albo nie masz do niego dostępu.'))); return; }
+  const mine = uid === me.user.id;
+  const { data: trades, error } = await sb.from('trades').select('id,user_id,symbol,typ,wynik,rr,zysk,open_utc,setup,notatka,zrzut1,zrzut2').eq('user_id', uid).order('open_utc', { ascending: false }).limit(1000);
+  if (error) { toast(polskiBlad(error)); }
+  const list = trades || [];
+  const fK = h('select', null, h('option', { value: '' }, 'Kierunek: wszystkie'), h('option', { value: 'buy' }, 'Long'), h('option', { value: 'sell' }, 'Short'));
+  const fW = h('select', null, h('option', { value: '' }, 'Wynik: wszystkie'), ...WYNIKI.map(([v, t]) => h('option', { value: v }, t)));
+  const fS = h('select', null, h('option', { value: '' }, 'Sesja: wszystkie'), ...SESJE.map(s => h('option', { value: s }, s)));
+  const statBox = h('div'), gridBox = h('div');
+  async function rysuj() {
+    const L = list.filter(t => (!fK.value || t.typ === fK.value) && (!fW.value || t.wynik === fW.value) && (!fS.value || sesja(t.open_utc) === fS.value));
+    statBox.replaceChildren(kartyStat(L));
+    if (!L.length) { gridBox.replaceChildren(h('div', { class: 'empty' }, mine ? (me.profile.zatwierdzony ? 'Nie masz jeszcze trade’ów — kliknij „+ Dodaj trade”.' : 'Brak trade’ów.') : 'Brak trade’ów do pokazania.')); return; }
+    const url = await adresy(L.flatMap(t => [t.zrzut1, t.zrzut2]));
+    gridBox.replaceChildren(h('div', { class: 'grid' }, L.map(t => kartaTrade(t, url, p, mine))));
+  }
+  for (const f of [fK, fW, fS]) f.addEventListener('change', rysuj);
+  const ini = (p.nick || '?').slice(0, 1).toUpperCase();
+  app.replaceChildren(uklad(mine ? 'moj' : 'traderzy',
+    h('div', { class: 'phead' }, h('div', { class: 'avatar' }, ini),
+      h('div', null, h('h1', null, p.nick, !p.publiczny ? h('span', { class: 'tag' }, 'prywatny') : null),
+        h('div', { class: 'mu' }, p.opis || (mine ? 'Dodaj opis w Ustawieniach.' : '')),
+        h('div', { class: 'mu', style: null }, 'Od ' + new Date(p.created_at).toLocaleDateString('pl-PL')))),
+    statBox, h('div', { class: 'filters' }, fK, fW, fS), gridBox));
+  await rysuj();
+}
+function kartaTrade(t, url, p, mine) {
+  const img = path => { const u = path && url(path); return h('div', null, u ? h('img', { src: u, alt: '', loading: 'lazy' }) : 'brak zdjęcia'); };
+  return h('div', { class: 'tc', onclick: () => szczegoly(t, p, mine) },
+    h('div', { class: 'imgs' }, img(t.zrzut1), img(t.zrzut2)),
+    h('div', { class: 'body' },
+      h('div', { class: 'row' }, h('span', { class: 'b ' + kier(t) }, kier(t).toUpperCase()), t.wynik ? h('span', { class: 'b ' + t.wynik }, t.wynik === 'ręczne' ? 'RĘCZNIE' : t.wynik) : null,
+        h('span', { class: 'b ses' }, t.symbol || ''), h('span', { class: 'rr ' + cls(t.rr) }, fmtRR(t.rr))),
+      h('div', { class: 'mu', style: null }, plDate(t.open_utc) + ' · ' + sesja(t.open_utc)),
+      t.notatka ? h('div', { class: 'opis' }, t.notatka) : null));
+}
+async function szczegoly(t, p, mine) {
+  const url = await adresy([t.zrzut1, t.zrzut2]);
+  const fig = (path, cap) => h('figure', null, h('figcaption', null, cap), path && url(path) ? h('img', { src: url(path), alt: cap, onclick: () => lightbox(url(path)) }) : h('div', { class: 'empty' }, 'brak'));
+  const f = (l, v, c) => h('div', null, h('span', null, l), h('b', { class: c || '' }, v));
+  okno(h('div', null,
+    h('h2', null, `${kier(t).toUpperCase()} ${t.symbol || ''} — ${t.wynik === 'ręczne' ? 'ręcznie' : (t.wynik || '')}`),
+    h('div', { class: 'mu' }, `${p.nick} · ${plDate(t.open_utc)} · sesja ${sesja(t.open_utc)}`),
+    h('div', { class: 'facts' }, f('RR', fmtRR(t.rr), cls(t.rr)), f('Wynik $', t.zysk ? fmt(t.zysk) : '—', cls(t.zysk)), f('Setup', t.setup || '—')),
+    h('div', { class: 'dimgs' }, fig(t.zrzut1, 'Zdjęcie 1 — wejście / setup'), fig(t.zrzut2, 'Zdjęcie 2 — wynik')),
+    t.notatka ? h('div', { class: 'opisfull' }, t.notatka) : null,
+    mine ? h('div', { class: 'acts' },
+      h('button', { class: 'btn danger', onclick: () => usun(t) }, 'Usuń'),
+      h('button', { class: 'btn', onclick: () => { zamknij(); formularz(t); } }, 'Edytuj')) : null));
+}
+async function usun(t) {
+  const btns = h('div', { class: 'acts' },
+    h('button', { class: 'btn ghost', onclick: zamknij }, 'Anuluj'),
+    h('button', { class: 'btn danger', onclick: async () => {
+      const { error } = await sb.from('trades').delete().eq('id', t.id);
+      if (error) { toast(polskiBlad(error)); return; }
+      const files = [t.zrzut1, t.zrzut2].filter(Boolean);
+      if (files.length) await sb.storage.from('zrzuty').remove(files);
+      zamknij(); toast('Usunięto trade.'); route();
+    } }, 'Usuń na zawsze'));
+  okno(h('div', null, h('h2', null, 'Usunąć ten trade?'), h('div', { class: 'mu' }, 'Trade i jego zdjęcia zostaną skasowane — tego nie da się cofnąć.'), btns));
+}
+
+// ---------- okno ----------
+function okno(tresc) {
+  zamknij();
+  const ov = h('div', { class: 'ov', onmousedown: e => { if (e.target === ov) zamknij(); } },
+    h('div', { class: 'modal' }, h('button', { class: 'x', 'aria-label': 'Zamknij', onclick: zamknij }, '×'), tresc));
+  document.body.append(ov);
+  const esc = e => { if (e.key === 'Escape') zamknij(); };
+  document.addEventListener('keydown', esc);
+  modalClose = () => { ov.remove(); document.removeEventListener('keydown', esc); document.removeEventListener('paste', wklej); };
+}
+function zamknij() { if (modalClose) { const f = modalClose; modalClose = null; f(); } }
+let wklej = () => {};
+
+// ---------- formularz trade'u ----------
+function lokalnyCzas(iso) { const d = iso ? new Date(iso) : new Date(); const z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`; }
+function formularz(t) {
+  const edycja = !!t;
+  const st = { typ: t?.typ || 'buy', wynik: t?.wynik || 'TP', slots: [{ path: t?.zrzut1 || null, blob: null }, { path: t?.zrzut2 || null, blob: null }], aktywny: 0 };
+  const data = h('input', { type: 'datetime-local', value: lokalnyCzas(t?.open_utc) });
+  const instr = h('input', { type: 'text', list: 'instr', maxlength: 20, value: t?.symbol || 'US100' });
+  const dl = h('datalist', { id: 'instr' }, INSTR.map(i => h('option', { value: i })));
+  const rr = h('input', { type: 'number', step: '0.1', min: '-50', max: '100', placeholder: 'np. 2.5 albo -1', value: t?.rr ?? '' });
+  const usd = h('input', { type: 'number', step: '0.01', placeholder: 'opcjonalnie', value: t?.zysk ? t.zysk : '' });
+  const setup = h('input', { type: 'text', maxlength: 80, placeholder: 'opcjonalnie, np. VWAP ±2 SD', value: t?.setup || '' });
+  const opis = h('textarea', { maxlength: 1000, placeholder: 'Dlaczego wszedłeś, co widziałeś, co zrobiłbyś inaczej…' });
+  opis.value = t?.notatka || '';
+  const licz = h('div', { class: 'hint' }); const odlicz = () => licz.textContent = `${opis.value.length} / 1000`; opis.addEventListener('input', odlicz); odlicz();
+  const seg = (opts, key) => { const box = h('div', { class: 'seg' }); for (const [v, txt] of opts) box.append(h('button', { type: 'button', 'data-v': v, class: st[key] === v ? 'on' : '', onclick: () => {
+    st[key] = v; for (const b of box.children) b.classList.toggle('on', b.dataset.v === v);
+    if (key === 'wynik' && rr.value === '') { if (v === 'SL') rr.value = '-1'; if (v === 'BE') rr.value = '0'; }
+  } }, txt)); return box; };
+  const kierBox = seg([['buy', 'Long'], ['sell', 'Short']], 'typ');
+  const wynikBox = seg(WYNIKI, 'wynik');
+  const sloty = [0, 1].map(i => {
+    const el = h('div', { class: 'slot', tabindex: '0' });
+    const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
+    file.addEventListener('change', () => { if (file.files[0]) ustaw(i, file.files[0]); file.value = ''; });
+    el.addEventListener('click', e => { if (e.target.closest('.rm')) return; st.aktywny = i; zaznacz(); });
+    el.addEventListener('dblclick', () => file.click());
+    el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('hot'); });
+    el.addEventListener('dragleave', () => el.classList.remove('hot'));
+    el.addEventListener('drop', e => { e.preventDefault(); el.classList.remove('hot'); const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/')); if (f) ustaw(i, f); });
+    return { el, file };
+  });
+  function zaznacz() { sloty.forEach((s, i) => s.el.classList.toggle('on', i === st.aktywny)); }
+  async function rysujSlot(i) {
+    const s = st.slots[i], el = sloty[i].el; el.replaceChildren();
+    const tytul = i === 0 ? 'Zdjęcie 1 — wejście / setup' : 'Zdjęcie 2 — wynik';
+    if (s.blob || s.path) {
+      let src = s.blob ? URL.createObjectURL(s.blob) : (await adresy([s.path]))(s.path);
+      el.append(h('div', { class: 't' }, tytul), src ? h('img', { src, alt: tytul }) : 'zdjęcie',
+        h('button', { type: 'button', class: 'btn ghost sm rm', onclick: () => { st.slots[i] = { path: null, blob: null, usunieto: s.path || s.usunieto }; rysujSlot(i); } }, 'Usuń'));
+    } else {
+      el.append(h('div', { class: 't' }, tytul), h('div', null, 'Kliknij tu i wciśnij ', h('span', { class: 'kbd' }, 'Ctrl'), ' + ', h('span', { class: 'kbd' }, 'V')),
+        h('div', null, 'albo przeciągnij obraz · ', h('a', { href: '#', onclick: e => { e.preventDefault(); e.stopPropagation(); sloty[i].file.click(); } }, 'wybierz plik')), sloty[i].file);
+    }
+  }
+  async function ustaw(i, file) {
+    try { const b = await kompresuj(file); const old = st.slots[i]; st.slots[i] = { path: null, blob: b, usunieto: old.path || old.usunieto }; await rysujSlot(i);
+      if (i === 0 && !st.slots[1].blob && !st.slots[1].path) { st.aktywny = 1; zaznacz(); } }
+    catch (e) { toast('Nie udało się wczytać obrazu.'); }
+  }
+  wklej = e => {
+    const item = [...(e.clipboardData?.items || [])].find(x => x.type.startsWith('image/'));
+    if (!item) return;
+    e.preventDefault();
+    let i = st.aktywny;
+    if (document.activeElement && ![sloty[0].el, sloty[1].el].includes(document.activeElement)) {
+      const wolny = st.slots.findIndex(s => !s.blob && !s.path); if (wolny >= 0) i = wolny;
+    }
+    ustaw(i, item.getAsFile());
+  };
+  const err = h('div', { class: 'err' });
+  const zapisz = h('button', { class: 'btn', onclick: async () => {
+    err.textContent = '';
+    const rrV = rr.value === '' ? null : Number(rr.value);
+    if (!data.value) { err.textContent = 'Podaj datę i godzinę wejścia.'; return; }
+    if (rrV != null && (isNaN(rrV) || rrV < -50 || rrV > 100)) { err.textContent = 'RR poza zakresem (−50 … 100).'; return; }
+    zapisz.disabled = true; zapisz.textContent = 'Zapisuję…';
+    try {
+      const nowe = [];
+      const sciezki = [];
+      for (const s of st.slots) { if (s.blob) { const p = await wyslijZrzut(s.blob); nowe.push(p); sciezki.push(p); } else sciezki.push(s.path); }
+      const rec = { symbol: instr.value.trim().toUpperCase().slice(0, 20) || null, typ: st.typ, wynik: st.wynik, rr: rrV,
+        zysk: usd.value === '' ? 0 : Number(usd.value), open_utc: new Date(data.value).toISOString(), setup: setup.value.trim(),
+        notatka: opis.value.slice(0, 1000), zrzut1: sciezki[0], zrzut2: sciezki[1] };
+      const q = edycja ? sb.from('trades').update(rec).eq('id', t.id) : sb.from('trades').insert(rec);
+      const { error } = await q;
+      if (error) { if (nowe.length) await sb.storage.from('zrzuty').remove(nowe); throw error; }
+      const stare = st.slots.map(s => s.usunieto).filter(Boolean);
+      if (stare.length) await sb.storage.from('zrzuty').remove(stare);
+      zamknij(); toast(edycja ? 'Zapisano zmiany.' : 'Dodano trade.');
+      location.hash = '#/profil/' + me.user.id; route();
+    } catch (e) { err.textContent = polskiBlad(e); zapisz.disabled = false; zapisz.textContent = 'Zapisz'; }
+  } }, 'Zapisz');
+  okno(h('div', null, h('h2', null, edycja ? 'Edytuj trade' : 'Nowy trade'), dl,
+    h('div', { class: 'two' },
+      h('label', { class: 'f' }, h('span', null, 'Data i godzina wejścia'), data),
+      h('label', { class: 'f' }, h('span', null, 'Instrument'), instr)),
+    h('div', { class: 'two' },
+      h('div', { class: 'f' }, h('span', { class: 'mu' }, 'Kierunek'), kierBox),
+      h('div', { class: 'f' }, h('span', { class: 'mu' }, 'Wynik'), wynikBox)),
+    h('div', { class: 'two' },
+      h('label', { class: 'f' }, h('span', null, 'RR (zysk lub strata w R)'), rr),
+      h('label', { class: 'f' }, h('span', null, 'Wynik w $'), usd)),
+    h('label', { class: 'f' }, h('span', null, 'Setup'), setup),
+    h('label', { class: 'f' }, h('span', null, 'Krótki opis'), opis), licz,
+    h('div', { class: 'slots' }, sloty[0].el, sloty[1].el),
+    h('div', { class: 'hint' }, 'Wskazówka: Win + Shift + S → zaznacz wykres → kliknij pole zdjęcia → Ctrl + V. Pierwsze wklejenie trafia do pola 1, drugie do pola 2.'),
+    err, h('div', { class: 'acts' }, h('button', { class: 'btn ghost', onclick: zamknij }, 'Anuluj'), zapisz)));
+  document.addEventListener('paste', wklej);
+  rysujSlot(0); rysujSlot(1); zaznacz();
+}
+
+// ---------- traderzy ----------
+async function widokTraderow() {
+  const app = $('#app');
+  app.replaceChildren(uklad('traderzy', h('div', { class: 'mu' }, 'Ładowanie…')));
+  if (!me.profile?.zatwierdzony) { app.replaceChildren(uklad('traderzy', h('div', { class: 'empty' }, 'Listę traderów zobaczysz po zatwierdzeniu konta.'))); return; }
+  const [{ data: profs }, { data: trades }] = await Promise.all([
+    sb.from('profiles').select('id,nick,opis,publiczny').order('nick'),
+    sb.from('trades').select('user_id,typ,wynik,rr,zysk').limit(10000)]);
+  const by = new Map(); for (const t of trades || []) { if (!by.has(t.user_id)) by.set(t.user_id, []); by.get(t.user_id).push(t); }
+  const list = (profs || []).map(p => ({ p, s: statystyki(by.get(p.id) || []) })).sort((a, b) => (b.s.suma ?? -1e9) - (a.s.suma ?? -1e9));
+  app.replaceChildren(uklad('traderzy', h('h1', null, 'Traderzy'),
+    h('div', { class: 'ulist' }, list.map(({ p, s }) => h('div', { class: 'ucard', onclick: () => location.hash = '#/profil/' + p.id },
+      h('div', { class: 'avatar' }, p.nick.slice(0, 1).toUpperCase()),
+      h('div', null, h('div', { class: 'n' }, p.nick, p.id === me.user.id ? h('span', { class: 'tag' }, 'Ty') : null, !p.publiczny ? h('span', { class: 'tag' }, 'prywatny') : null),
+        h('div', { class: 's' }, !p.publiczny && p.id !== me.user.id ? 'Profil prywatny' : `${s.n} trade’ów · ${s.wr == null ? '—' : fmt(s.wr, 0) + '%'} · `, !p.publiczny && p.id !== me.user.id ? null : h('b', { class: cls(s.suma) }, fmtRR(s.suma)))))))));
+}
+
+// ---------- ustawienia ----------
+function widokUstawien() {
+  const p = me.profile || {};
+  const nick = h('input', { type: 'text', maxlength: 24, value: p.nick || '' });
+  const opis = h('input', { type: 'text', maxlength: 300, value: p.opis || '', placeholder: 'np. NQ, sesja NY, VWAP' });
+  const pub = h('input', { type: 'checkbox' }); pub.checked = p.publiczny !== false;
+  const e1 = h('div', { class: 'err' });
+  const zap = h('button', { class: 'btn', onclick: async () => {
+    e1.textContent = '';
+    if (!/^[A-Za-z0-9_.ąćęłńóśźżĄĆĘŁŃÓŚŹŻ-]{3,24}$/.test(nick.value.trim())) { e1.textContent = 'Nick: 3–24 znaki, litery, cyfry, _ . -'; return; }
+    const { error } = await sb.from('profiles').update({ nick: nick.value.trim(), opis: opis.value.trim(), publiczny: pub.checked }).eq('id', me.user.id);
+    if (error) { e1.textContent = /duplicate|unique/i.test(error.message) ? 'Ten nick jest zajęty.' : polskiBlad(error); return; }
+    await wczytajMnie(); toast('Zapisano profil.'); route();
+  } }, 'Zapisz profil');
+  const p1 = h('input', { type: 'password', autocomplete: 'new-password', maxlength: 72 }), p2 = h('input', { type: 'password', autocomplete: 'new-password', maxlength: 72 });
+  const e2 = h('div', { class: 'err' });
+  const zh = h('button', { class: 'btn', onclick: async () => {
+    e2.textContent = '';
+    if (p1.value.length < 10 || !/[A-Za-z]/.test(p1.value) || !/[0-9]/.test(p1.value)) { e2.textContent = 'Hasło: co najmniej 10 znaków, w tym litery i cyfry.'; return; }
+    if (p1.value !== p2.value) { e2.textContent = 'Hasła się różnią.'; return; }
+    const { error } = await sb.auth.updateUser({ password: p1.value });
+    if (error) { e2.textContent = polskiBlad(error); return; }
+    p1.value = p2.value = ''; toast('Hasło zmienione.');
+  } }, 'Zmień hasło');
+  $('#app').replaceChildren(uklad('ustawienia', h('h1', null, 'Ustawienia'),
+    h('div', { class: 'box' }, h('h3', null, 'Profil'),
+      h('label', { class: 'f' }, h('span', null, 'Nick'), nick), h('label', { class: 'f' }, h('span', null, 'Krótki opis'), opis),
+      h('label', { class: 'chk' }, pub, 'Profil publiczny — inni zatwierdzeni traderzy widzą moje trade’y'), e1, zap),
+    h('div', { class: 'box' }, h('h3', null, 'Zmiana hasła'),
+      h('label', { class: 'f' }, h('span', null, 'Nowe hasło (min. 10 znaków, litery i cyfry)'), p1), h('label', { class: 'f' }, h('span', null, 'Powtórz'), p2), e2, zh),
+    h('div', { class: 'box' }, h('h3', null, 'Konto'), h('div', { class: 'mu' }, 'Zalogowany jako ' + (me.user.email || '')),
+      h('div', { class: 'acts' }, h('button', { class: 'btn ghost', onclick: async () => { await sb.auth.signOut({ scope: 'global' }); location.hash = ''; } }, 'Wyloguj ze wszystkich urządzeń')))));
+}
+
+// ---------- admin ----------
+async function widokAdmina() {
+  if (!me.profile?.admin) { location.hash = ''; return; }
+  const { data, error } = await sb.rpc('oczekujacy');
+  const rows = (data || []).map(u => h('tr', null, h('td', null, u.nick), h('td', null, u.email), h('td', null, new Date(u.created_at).toLocaleString('pl-PL')),
+    h('td', null, h('button', { class: 'btn sm', onclick: async () => { const r = await sb.rpc('zatwierdz', { uid: u.id, tak: true }); toast(r.error ? polskiBlad(r.error) : 'Zatwierdzono.'); route(); } }, 'Zatwierdź'), ' ',
+      h('button', { class: 'btn danger sm', onclick: async () => { const r = await sb.rpc('zatwierdz', { uid: u.id, tak: false }); toast(r.error ? polskiBlad(r.error) : 'Konto usunięte.'); route(); } }, 'Odrzuć i usuń'))));
+  $('#app').replaceChildren(uklad('admin', h('h1', null, 'Zatwierdzanie kont'),
+    error ? h('div', { class: 'err' }, polskiBlad(error)) : rows.length ? h('table', { class: 't' }, h('tr', null, h('th', null, 'Nick'), h('th', null, 'E-mail'), h('th', null, 'Założone'), h('th', null, '')), rows)
+      : h('div', { class: 'empty' }, 'Nikt nie czeka na zatwierdzenie.')));
+}
+
+// ---------- router ----------
+async function route() {
+  zamknij();
+  if (!me) { $('#app').replaceChildren(ekranLogowania()); return; }
+  if (!me.profile) await wczytajMnie();
+  const [, a, b] = (location.hash || '').split('/');
+  try {
+    if (a === 'profil' && b && /^[0-9a-f-]{36}$/.test(b)) await widokProfilu(b);
+    else if (a === 'traderzy') await widokTraderow();
+    else if (a === 'ustawienia') widokUstawien();
+    else if (a === 'admin') await widokAdmina();
+    else { location.replace('#/profil/' + me.user.id); }
+  } catch (e) { toast(polskiBlad(e)); }
+}
+window.addEventListener('hashchange', route);
+(async () => { await wczytajMnie(); route(); })();

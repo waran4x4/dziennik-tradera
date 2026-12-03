@@ -3,16 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self'; img-src 'self' blob: data: https://vticqhkeoyaqvubsobkf.supabase.co; connect-src https://vticqhkeoyaqvubsobkf.supabase.co wss://vticqhkeoyaqvubsobkf.supabase.co; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
 <title>Dziennik tradera</title>
-<style>
-  html,body{margin:0;height:100%;background:#0f1218;color:#d6dbe4;font-family:system-ui,"Segoe UI",Roboto,sans-serif}
-  body{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px;box-sizing:border-box}
-  h1{font-size:clamp(36px,8vw,72px);margin:0 0 12px}
-  p{color:#8a93a3;margin:0}
-</style>
+<link rel="stylesheet" href="style.css?v=1">
 </head>
 <body>
-  <h1>ellow worrddd</h1>
-  <p>Dziennik tradera — strona w budowie</p>
+<div id="app"><div class="boot">Ładowanie…</div></div>
+<div id="toast" hidden></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js" integrity="sha384-uteMfOloLDGt042uDz+xHGF3ym63/WQ6rFq7murQRG8Ih7QrXGEGNtWd8688sb4O" crossorigin="anonymous"></script>
+<script src="app.js?v=1"></script>
 </body>
 </html>
