@@ -123,7 +123,7 @@ function ekranLogowania() {
         const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
         go.disabled = false;
         if (error) { err.textContent = polskiBlad(error); return; }
-        await wczytajMnie(); location.hash = '#/profil/' + me.user.id; route();
+        await wczytajMnie(); location.hash = '#/'; route();
       } }, 'Zaloguj się');
       pass.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
       form.append(h('label', { class: 'f' }, h('span', null, 'E-mail'), email), h('label', { class: 'f' }, h('span', null, 'Hasło'), pass), go,
@@ -142,7 +142,7 @@ function ekranLogowania() {
         go.disabled = false;
         if (error) { err.textContent = polskiBlad(error); return; }
         if (!data.session) { err.textContent = 'Konto założone — potwierdź adres e-mail i zaloguj się.'; przelacz('login'); return; }
-        await wczytajMnie(); location.hash = '#/profil/' + me.user.id; route();
+        await wczytajMnie(); location.hash = '#/'; route();
       } }, 'Załóż konto');
       form.append(h('label', { class: 'f' }, h('span', null, 'Nick (widoczny dla innych)'), nick),
         h('label', { class: 'f' }, h('span', null, 'E-mail'), email),
@@ -160,11 +160,12 @@ function ekranLogowania() {
 function uklad(aktywny, ...tresc) {
   const link = (href, txt, k) => h('a', { href, class: aktywny === k ? 'on' : '' }, txt);
   const nav = h('nav', null,
+    link('#/', 'Strona główna', 'glowna'),
     link('#/profil/' + me.user.id, 'Mój profil', 'moj'),
     link('#/traderzy', 'Profile', 'traderzy'),
     link('#/ustawienia', 'Ustawienia', 'ustawienia'),
     me.profile?.admin ? link('#/admin', 'Admin', 'admin') : null);
-  const top = h('div', { class: 'top' }, h('div', { class: 'logo' }, 'Dziennik ', h('b', null, 'tradera')), nav, h('div', { class: 'sp' }),
+  const top = h('div', { class: 'top' }, h('a', { class: 'logo', href: '#/' }, 'Dziennik ', h('b', null, 'tradera')), nav, h('div', { class: 'sp' }),
     me.profile?.zatwierdzony ? h('button', { class: 'btn', onclick: () => formularz() }, '+ Dodaj trade') : null,
     h('span', { class: 'mu' }, me.profile?.nick || ''),
     h('button', { class: 'btn ghost sm', onclick: async () => { await sb.auth.signOut(); location.hash = ''; } }, 'Wyloguj'));
@@ -193,6 +194,41 @@ function kartyStat(list) {
     k('Średni RR', fmtRR(s.sr), cls(s.sr)),
     k('Long', `${sl.n} · ${sl.wr == null ? '—' : fmt(sl.wr, 0) + '%'} · ${fmtRR(sl.suma)}`, cls(sl.suma)),
     k('Short', `${ss.n} · ${ss.wr == null ? '—' : fmt(ss.wr, 0) + '%'} · ${fmtRR(ss.suma)}`, cls(ss.suma)));
+}
+
+// ---------- strona główna ----------
+function temu(iso) {
+  const s = Math.round((Date.now() - new Date(iso)) / 1000);
+  if (s < 60) return 'przed chwilą';
+  const m = Math.round(s / 60); if (m < 60) return m + ' min temu';
+  const g = Math.round(m / 60); if (g < 24) return g + ' godz. temu';
+  const d = Math.round(g / 24); if (d < 7) return d + (d === 1 ? ' dzień temu' : ' dni temu');
+  return new Date(iso).toLocaleDateString('pl-PL');
+}
+async function widokGlownej() {
+  const app = $('#app');
+  if (!me.profile?.zatwierdzony) { app.replaceChildren(uklad('glowna', h('h1', null, 'Najnowsze trade’y'), h('div', { class: 'empty' }, 'Trade’y innych zobaczysz po zatwierdzeniu konta.'))); return; }
+  const NA_STRONE = 30;
+  let od = 0;
+  const { data: profs } = await sb.from('profiles').select('id,nick');
+  const nicki = new Map((profs || []).map(p => [p.id, p]));
+  const lista = h('div', { class: 'grid' });
+  const wiecej = h('button', { class: 'btn ghost', onclick: () => dociagnij() }, 'Pokaż starsze');
+  const stopka = h('div', { class: 'more' }, wiecej);
+  async function dociagnij() {
+    wiecej.disabled = true; wiecej.textContent = 'Ładowanie…';
+    const { data: tr, error } = await sb.from('trades').select('id,user_id,symbol,typ,wynik,rr,zysk,open_utc,created_at,setup,notatka,zrzut1,zrzut2')
+      .order('created_at', { ascending: false }).range(od, od + NA_STRONE - 1);
+    if (error) { toast(polskiBlad(error)); }
+    const L = tr || []; od += L.length;
+    const url = await adresy(L.flatMap(t => [t.zrzut1, t.zrzut2]));
+    for (const t of L) lista.append(kartaTrade(t, url, nicki.get(t.user_id) || { id: t.user_id, nick: '?' }, t.user_id === me.user.id, true));
+    if (!od) lista.replaceWith(h('div', { class: 'empty' }, 'Nikt jeszcze nie dodał trade’a. Bądź pierwszy — kliknij „+ Dodaj trade”.'));
+    wiecej.disabled = false; wiecej.textContent = 'Pokaż starsze';
+    stopka.hidden = L.length < NA_STRONE;
+  }
+  app.replaceChildren(uklad('glowna', h('h1', null, 'Najnowsze trade’y'), h('div', { class: 'mu podtytul' }, 'Ostatnio dodane przez wszystkich — kliknij kartę, żeby zobaczyć szczegóły, albo nick, żeby wejść na profil.'), lista, stopka));
+  await dociagnij();
 }
 
 // ---------- profil ----------
@@ -225,11 +261,13 @@ async function widokProfilu(uid) {
     statBox, h('div', { class: 'filters' }, fK, fW, fS), gridBox));
   await rysuj();
 }
-function kartaTrade(t, url, p, mine) {
+function kartaTrade(t, url, p, mine, autor) {
   const img = path => { const u = path && url(path); return h('div', null, u ? h('img', { src: u, alt: '', loading: 'lazy' }) : 'brak zdjęcia'); };
   return h('div', { class: 'tc', onclick: () => szczegoly(t, p, mine) },
     h('div', { class: 'imgs' }, img(t.zrzut1), img(t.zrzut2)),
     h('div', { class: 'body' },
+      autor ? h('div', { class: 'autor' }, h('div', { class: 'avatar' }, (p.nick || '?').slice(0, 1).toUpperCase()),
+        h('a', { href: '#/profil/' + p.id, onclick: e => e.stopPropagation() }, p.nick), h('span', { class: 'mu' }, temu(t.created_at || t.open_utc))) : null,
       h('div', { class: 'row' }, h('span', { class: 'b ' + kier(t) }, kier(t).toUpperCase()), t.wynik ? h('span', { class: 'b ' + t.wynik }, t.wynik === 'ręczne' ? 'RĘCZNIE' : t.wynik) : null,
         h('span', { class: 'b ses' }, t.symbol || ''), h('span', { class: 'rr ' + cls(t.rr) }, fmtRR(t.rr))),
       h('div', { class: 'mu', style: null }, plDate(t.open_utc) + ' · ' + sesja(t.open_utc)),
@@ -501,7 +539,8 @@ async function route() {
     else if (a === 'traderzy') await widokTraderow();
     else if (a === 'ustawienia') widokUstawien();
     else if (a === 'admin') await widokAdmina();
-    else { location.replace('#/profil/' + me.user.id); }
+    else if (!a) await widokGlownej();
+    else { location.replace('#/'); }
   } catch (e) { toast(polskiBlad(e)); }
   finally { clearTimeout(t0); }
 }
