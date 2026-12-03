@@ -506,4 +506,4 @@ async function route() {
   finally { clearTimeout(t0); }
 }
 window.addEventListener('hashchange', route);
-(async () => { await wczytajMnie(); route(); })();
+(async () => { const t = Date.now(); await wczytajMnie(); const r = 1300 - (Date.now() - t); if (r > 0) await new Promise(f => setTimeout(f, r)); route(); })();
