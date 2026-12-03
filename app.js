@@ -81,6 +81,14 @@ async function adresy(paths) {
   }
   return p => URLS.get(p) || null;
 }
+function ladowanie(txt = 'Ładowanie…') {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'ldsvg'); svg.setAttribute('viewBox', '0 0 92 92'); svg.setAttribute('aria-hidden', 'true');
+  for (const [c, d] of [['g', 'M8 74 L34 44 L50 60 L82 24'], ['g', 'M64 22 H84 V42'], ['l', 'M8 74 L34 44 L50 60 L82 24'], ['a', 'M64 22 H84 V42']]) {
+    const p = document.createElementNS(NS, 'path'); p.setAttribute('class', c); p.setAttribute('pathLength', '100'); p.setAttribute('d', d); svg.append(p);
+  }
+  return h('div', { class: 'boot' }, h('div', { class: 'ld' }, svg, h('span', null, txt)));
+}
 function lightbox(src) { const o = h('div', { class: 'lb', onclick: () => o.remove() }, h('img', { src, alt: 'zrzut' })); document.body.append(o); }
 
 // ---------- sesja i profil ----------
@@ -486,6 +494,8 @@ async function route() {
   if (!me) { $('#app').replaceChildren(ekranLogowania()); return; }
   if (!me.profile) await wczytajMnie();
   const [, a, b] = (location.hash || '').split('/');
+  const nr = (route.nr = (route.nr || 0) + 1);
+  const t0 = setTimeout(() => { if (route.nr === nr) $('#app').replaceChildren(ladowanie()); }, 250);
   try {
     if (a === 'profil' && b && /^[0-9a-f-]{36}$/.test(b)) await widokProfilu(b);
     else if (a === 'traderzy') await widokTraderow();
@@ -493,6 +503,7 @@ async function route() {
     else if (a === 'admin') await widokAdmina();
     else { location.replace('#/profil/' + me.user.id); }
   } catch (e) { toast(polskiBlad(e)); }
+  finally { clearTimeout(t0); }
 }
 window.addEventListener('hashchange', route);
 (async () => { await wczytajMnie(); route(); })();
