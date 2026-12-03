@@ -155,7 +155,7 @@ function uklad(aktywny, ...tresc) {
     link('#/profil/' + me.user.id, 'Mój profil', 'moj'),
     link('#/traderzy', 'Traderzy', 'traderzy'),
     link('#/ustawienia', 'Ustawienia', 'ustawienia'),
-    me.profile?.admin ? link('#/admin', 'Zatwierdzanie', 'admin') : null);
+    me.profile?.admin ? link('#/admin', 'Admin', 'admin') : null);
   const top = h('div', { class: 'top' }, h('div', { class: 'logo' }, 'Dziennik ', h('b', null, 'tradera')), nav, h('div', { class: 'sp' }),
     me.profile?.zatwierdzony ? h('button', { class: 'btn', onclick: () => formularz() }, '+ Dodaj trade') : null,
     h('span', { class: 'mu' }, me.profile?.nick || ''),
@@ -237,7 +237,8 @@ async function szczegoly(t, p, mine) {
     h('div', { class: 'facts' }, f('RR', fmtRR(t.rr), cls(t.rr)), f('Wynik $', t.zysk ? fmt(t.zysk) : '—', cls(t.zysk)), f('Setup', t.setup || '—')),
     h('div', { class: 'dimgs' }, fig(t.zrzut1, 'Zdjęcie 1 — wejście / setup'), fig(t.zrzut2, 'Zdjęcie 2 — wynik')),
     t.notatka ? h('div', { class: 'opisfull' }, t.notatka) : null,
-    mine ? h('div', { class: 'acts' },
+    (mine || me.profile?.admin) ? h('div', { class: 'acts' },
+      !mine ? h('span', { class: 'mu' }, 'Uprawnienia administratora') : null,
       h('button', { class: 'btn danger', onclick: () => usun(t) }, 'Usuń'),
       h('button', { class: 'btn', onclick: () => { zamknij(); formularz(t); } }, 'Edytuj')) : null));
 }
@@ -346,7 +347,7 @@ function formularz(t) {
       const stare = st.slots.map(s => s.usunieto).filter(Boolean);
       if (stare.length) await sb.storage.from('zrzuty').remove(stare);
       zamknij(); toast(edycja ? 'Zapisano zmiany.' : 'Dodano trade.');
-      location.hash = '#/profil/' + me.user.id; route();
+      location.hash = '#/profil/' + (t?.user_id || me.user.id); route();
     } catch (e) { err.textContent = polskiBlad(e); zapisz.disabled = false; zapisz.textContent = 'Zapisz'; }
   } }, 'Zapisz');
   okno(h('div', null, h('h2', null, edycja ? 'Edytuj trade' : 'Nowy trade'), dl,
@@ -374,15 +375,15 @@ async function widokTraderow() {
   app.replaceChildren(uklad('traderzy', h('div', { class: 'mu' }, 'Ładowanie…')));
   if (!me.profile?.zatwierdzony) { app.replaceChildren(uklad('traderzy', h('div', { class: 'empty' }, 'Listę traderów zobaczysz po zatwierdzeniu konta.'))); return; }
   const [{ data: profs }, { data: trades }] = await Promise.all([
-    sb.from('profiles').select('id,nick,opis,publiczny').order('nick'),
+    sb.from('profiles').select('id,nick,opis,publiczny,zatwierdzony,admin').order('nick'),
     sb.from('trades').select('user_id,typ,wynik,rr,zysk').limit(10000)]);
   const by = new Map(); for (const t of trades || []) { if (!by.has(t.user_id)) by.set(t.user_id, []); by.get(t.user_id).push(t); }
   const list = (profs || []).map(p => ({ p, s: statystyki(by.get(p.id) || []) })).sort((a, b) => (b.s.suma ?? -1e9) - (a.s.suma ?? -1e9));
   app.replaceChildren(uklad('traderzy', h('h1', null, 'Traderzy'),
     h('div', { class: 'ulist' }, list.map(({ p, s }) => h('div', { class: 'ucard', onclick: () => location.hash = '#/profil/' + p.id },
       h('div', { class: 'avatar' }, p.nick.slice(0, 1).toUpperCase()),
-      h('div', null, h('div', { class: 'n' }, p.nick, p.id === me.user.id ? h('span', { class: 'tag' }, 'Ty') : null, !p.publiczny ? h('span', { class: 'tag' }, 'prywatny') : null),
-        h('div', { class: 's' }, !p.publiczny && p.id !== me.user.id ? 'Profil prywatny' : `${s.n} trade’ów · ${s.wr == null ? '—' : fmt(s.wr, 0) + '%'} · `, !p.publiczny && p.id !== me.user.id ? null : h('b', { class: cls(s.suma) }, fmtRR(s.suma)))))))));
+      h('div', null, h('div', { class: 'n' }, p.nick, p.id === me.user.id ? h('span', { class: 'tag' }, 'Ty') : null, p.admin ? h('span', { class: 'tag' }, 'admin') : null, !p.publiczny ? h('span', { class: 'tag' }, 'prywatny') : null, !p.zatwierdzony ? h('span', { class: 'tag warn' }, 'niezatwierdzony') : null),
+        h('div', { class: 's' }, !p.publiczny && p.id !== me.user.id && !me.profile?.admin ? 'Profil prywatny' : `${s.n} trade’ów · ${s.wr == null ? '—' : fmt(s.wr, 0) + '%'} · `, !p.publiczny && p.id !== me.user.id && !me.profile?.admin ? null : h('b', { class: cls(s.suma) }, fmtRR(s.suma)))))))));
 }
 
 // ---------- ustawienia ----------
@@ -420,15 +421,63 @@ function widokUstawien() {
 }
 
 // ---------- admin ----------
+function losowyKod() { const z = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', b = crypto.getRandomValues(new Uint8Array(8)); const c = [...b].map(x => z[x % z.length]).join(''); return 'DT-' + c.slice(0, 4) + '-' + c.slice(4); }
+function potwierdz(tytul, opis, przycisk, akcja) {
+  okno(h('div', null, h('h2', null, tytul), h('div', { class: 'mu' }, opis),
+    h('div', { class: 'acts' }, h('button', { class: 'btn ghost', onclick: zamknij }, 'Anuluj'),
+      h('button', { class: 'btn danger', onclick: async e => { e.target.disabled = true; await akcja(); zamknij(); } }, przycisk))));
+}
+async function usunKonto(u) {
+  let files = [], off = 0;
+  while (true) { const { data } = await sb.storage.from('zrzuty').list(u.id, { limit: 100, offset: off }); if (!data || !data.length) break; files.push(...data.map(f => u.id + '/' + f.name)); if (data.length < 100) break; off += 100; }
+  for (let i = 0; i < files.length; i += 100) await sb.storage.from('zrzuty').remove(files.slice(i, i + 100));
+  const r = await sb.rpc('admin_usun_konto', { uid: u.id });
+  toast(r.error ? polskiBlad(r.error) : `Usunięto konto ${u.nick} (${files.length} zdjęć).`);
+  route();
+}
+function edytujProfil(u) {
+  const nick = h('input', { type: 'text', maxlength: 24, value: u.nick });
+  const pub = h('input', { type: 'checkbox' }); pub.checked = u.publiczny;
+  const err = h('div', { class: 'err' });
+  okno(h('div', null, h('h2', null, 'Profil: ' + u.nick),
+    h('label', { class: 'f' }, h('span', null, 'Nick'), nick),
+    h('label', { class: 'chk' }, pub, 'Profil publiczny'), err,
+    h('div', { class: 'acts' }, h('button', { class: 'btn ghost', onclick: zamknij }, 'Anuluj'),
+      h('button', { class: 'btn', onclick: async () => {
+        if (!/^[A-Za-z0-9_.ąćęłńóśźżĄĆĘŁŃÓŚŹŻ-]{3,24}$/.test(nick.value.trim())) { err.textContent = 'Nick: 3–24 znaki, litery, cyfry, _ . -'; return; }
+        const r = await sb.rpc('admin_profil', { uid: u.id, p_nick: nick.value.trim(), p_opis: null, p_publiczny: pub.checked });
+        if (r.error) { err.textContent = /duplicate|unique/i.test(r.error.message) ? 'Ten nick jest zajęty.' : polskiBlad(r.error); return; }
+        zamknij(); toast('Zapisano.'); await wczytajMnie(); route();
+      } }, 'Zapisz'))));
+}
 async function widokAdmina() {
   if (!me.profile?.admin) { location.hash = ''; return; }
-  const { data, error } = await sb.rpc('oczekujacy');
-  const rows = (data || []).map(u => h('tr', null, h('td', null, u.nick), h('td', null, u.email), h('td', null, new Date(u.created_at).toLocaleString('pl-PL')),
-    h('td', null, h('button', { class: 'btn sm', onclick: async () => { const r = await sb.rpc('zatwierdz', { uid: u.id, tak: true }); toast(r.error ? polskiBlad(r.error) : 'Zatwierdzono.'); route(); } }, 'Zatwierdź'), ' ',
-      h('button', { class: 'btn danger sm', onclick: async () => { const r = await sb.rpc('zatwierdz', { uid: u.id, tak: false }); toast(r.error ? polskiBlad(r.error) : 'Konto usunięte.'); route(); } }, 'Odrzuć i usuń'))));
-  $('#app').replaceChildren(uklad('admin', h('h1', null, 'Zatwierdzanie kont'),
-    error ? h('div', { class: 'err' }, polskiBlad(error)) : rows.length ? h('table', { class: 't' }, h('tr', null, h('th', null, 'Nick'), h('th', null, 'E-mail'), h('th', null, 'Założone'), h('th', null, '')), rows)
-      : h('div', { class: 'empty' }, 'Nikt nie czeka na zatwierdzenie.')));
+  const [{ data: lista, error }, { data: kod }] = await Promise.all([sb.rpc('admin_lista'), sb.rpc('admin_kod')]);
+  const rpc = async (fn, args, ok) => { const r = await sb.rpc(fn, args); toast(r.error ? polskiBlad(r.error) : ok); if (!r.error) { await wczytajMnie(); route(); } };
+  const kodIn = h('input', { type: 'text', maxlength: 40, value: kod || '' });
+  const kodBox = h('div', { class: 'box' }, h('h3', null, 'Kod zaproszenia'),
+    h('div', { class: 'mu' }, 'Nowe konto z tym kodem działa od razu; bez kodu czeka na zatwierdzenie. Zmiana kodu nie wpływa na istniejące konta.'),
+    h('label', { class: 'f' }, h('span', null, 'Aktualny kod'), kodIn),
+    h('div', { class: 'acts' }, h('button', { class: 'btn ghost', onclick: () => { kodIn.value = losowyKod(); } }, 'Wylosuj nowy'),
+      h('button', { class: 'btn', onclick: () => rpc('admin_ustaw_kod', { nowy: kodIn.value.trim() }, 'Zapisano nowy kod.') }, 'Zapisz kod')));
+  const data = d => d ? new Date(d).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+  const rows = (lista || []).map(u => {
+    const ja = u.id === me.user.id;
+    const status = h('td', null, u.zatwierdzony ? h('span', { class: 'tag ok' }, 'aktywny') : h('span', { class: 'tag warn' }, 'czeka / zablokowany'),
+      u.admin ? h('span', { class: 'tag' }, 'admin') : null, !u.publiczny ? h('span', { class: 'tag' }, 'prywatny') : null);
+    const akcje = h('td', { class: 'akcje' },
+      h('button', { class: 'btn ghost sm', onclick: () => location.hash = '#/profil/' + u.id }, 'Profil'),
+      h('button', { class: 'btn ghost sm', onclick: () => edytujProfil(u) }, 'Edytuj'),
+      !u.zatwierdzony ? h('button', { class: 'btn sm', onclick: () => rpc('admin_ustaw', { uid: u.id, p_zatwierdzony: true }, 'Zatwierdzono ' + u.nick + '.') }, 'Zatwierdź') : null,
+      u.zatwierdzony && !ja ? h('button', { class: 'btn ghost sm', onclick: () => potwierdz('Zablokować ' + u.nick + '?', 'Konto zostanie, ale nie zobaczy innych i nie doda trade’ów, dopóki go nie odblokujesz. Jego trade’y przestaną być widoczne dla innych.', 'Zablokuj', () => rpc('admin_ustaw', { uid: u.id, p_zatwierdzony: false }, 'Zablokowano ' + u.nick + '.')) }, 'Zablokuj') : null,
+      !ja ? h('button', { class: 'btn ghost sm', onclick: () => potwierdz((u.admin ? 'Odebrać admina ' : 'Nadać admina ') + u.nick + '?', u.admin ? 'Straci dostęp do tego panelu i cudzych trade’ów.' : 'Dostanie takie same uprawnienia jak Ty: wgląd we wszystko, usuwanie trade’ów i kont, zmianę kodu.', u.admin ? 'Odbierz' : 'Nadaj', () => rpc('admin_ustaw', { uid: u.id, p_admin: !u.admin }, 'Zmieniono uprawnienia.')) }, u.admin ? 'Odbierz admina' : 'Nadaj admina') : null,
+      !ja ? h('button', { class: 'btn danger sm', onclick: () => potwierdz('Usunąć konto ' + u.nick + '?', `Konto, ${u.trade_ow} trade’ów i wszystkie zdjęcia zostaną skasowane na zawsze. Tego nie da się cofnąć.`, 'Usuń na zawsze', () => usunKonto(u)) }, 'Usuń konto') : null);
+    return h('tr', null, h('td', null, h('b', null, u.nick)), h('td', null, u.email), status, h('td', null, String(u.trade_ow)), h('td', null, data(u.created_at)), h('td', null, data(u.ostatnie_logowanie)), akcje);
+  });
+  $('#app').replaceChildren(uklad('admin', h('h1', null, 'Panel administratora'),
+    error ? h('div', { class: 'err' }, polskiBlad(error)) : h('div', { class: 'adm' }, h('table', { class: 't' },
+      h('tr', null, ...['Nick', 'E-mail', 'Status', 'Trade’y', 'Założone', 'Ostatnio', 'Akcje'].map(x => h('th', null, x))), rows)),
+    kodBox));
 }
 
 // ---------- router ----------
