@@ -161,7 +161,7 @@ function uklad(aktywny, ...tresc) {
   const link = (href, txt, k) => h('a', { href, class: aktywny === k ? 'on' : '' }, txt);
   const nav = h('nav', null,
     link('#/profil/' + me.user.id, 'Mój profil', 'moj'),
-    link('#/traderzy', 'Traderzy', 'traderzy'),
+    link('#/traderzy', 'Profile', 'traderzy'),
     link('#/ustawienia', 'Ustawienia', 'ustawienia'),
     me.profile?.admin ? link('#/admin', 'Admin', 'admin') : null);
   const top = h('div', { class: 'top' }, h('div', { class: 'logo' }, 'Dziennik ', h('b', null, 'tradera')), nav, h('div', { class: 'sp' }),
@@ -381,13 +381,13 @@ function formularz(t) {
 async function widokTraderow() {
   const app = $('#app');
   app.replaceChildren(uklad('traderzy', h('div', { class: 'mu' }, 'Ładowanie…')));
-  if (!me.profile?.zatwierdzony) { app.replaceChildren(uklad('traderzy', h('div', { class: 'empty' }, 'Listę traderów zobaczysz po zatwierdzeniu konta.'))); return; }
+  if (!me.profile?.zatwierdzony) { app.replaceChildren(uklad('traderzy', h('div', { class: 'empty' }, 'Profile innych zobaczysz po zatwierdzeniu konta.'))); return; }
   const [{ data: profs }, { data: trades }] = await Promise.all([
     sb.from('profiles').select('id,nick,opis,publiczny,zatwierdzony,admin').order('nick'),
     sb.from('trades').select('user_id,typ,wynik,rr,zysk').limit(10000)]);
   const by = new Map(); for (const t of trades || []) { if (!by.has(t.user_id)) by.set(t.user_id, []); by.get(t.user_id).push(t); }
   const list = (profs || []).map(p => ({ p, s: statystyki(by.get(p.id) || []) })).sort((a, b) => (b.s.suma ?? -1e9) - (a.s.suma ?? -1e9));
-  app.replaceChildren(uklad('traderzy', h('h1', null, 'Traderzy'),
+  app.replaceChildren(uklad('traderzy', h('h1', null, 'Profile'),
     h('div', { class: 'ulist' }, list.map(({ p, s }) => h('div', { class: 'ucard', onclick: () => location.hash = '#/profil/' + p.id },
       h('div', { class: 'avatar' }, p.nick.slice(0, 1).toUpperCase()),
       h('div', null, h('div', { class: 'n' }, p.nick, p.id === me.user.id ? h('span', { class: 'tag' }, 'Ty') : null, p.admin ? h('span', { class: 'tag' }, 'admin') : null, !p.publiczny ? h('span', { class: 'tag' }, 'prywatny') : null, !p.zatwierdzony ? h('span', { class: 'tag warn' }, 'niezatwierdzony') : null),
