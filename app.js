@@ -4,8 +4,15 @@
    wstawiane wyłącznie przez textContent (żadnego innerHTML z danymi), restrykcyjne CSP w index.html. */
 const SB_URL = 'https://vticqhkeoyaqvubsobkf.supabase.co';
 const SB_KEY = 'sb_publishable_tEsdREIEjhbjxCPD6MJ3MA_Y5vaYB5H';
+// każde zapytanie do serwera ma limit czasu — strona nigdy nie wisi w nieskończoność
+function fetchZLimitem(u, o = {}) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 30000);
+  if (o.signal) { if (o.signal.aborted) c.abort(); else o.signal.addEventListener('abort', () => c.abort()); }
+  return fetch(u, { ...o, signal: c.signal }).finally(() => clearTimeout(t));
+}
 const sb = window.supabase.createClient(SB_URL, SB_KEY, {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'dziennik-tradera-auth' }
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'dziennik-tradera-auth' },
+  global: { fetch: fetchZLimitem }
 });
 const INSTR = ['US100', 'NQ', 'MNQ', 'ES', 'XAUUSD', 'EURUSD', 'GBPUSD', 'DAX'];
 const WYNIKI = [['TP', 'TP'], ['SL', 'SL'], ['BE', 'BE'], ['ręczne', 'Ręcznie']];
@@ -65,21 +72,46 @@ async function kompresuj(file) {
   if (b.size > 3 * 1024 * 1024) b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.7));
   return b;
 }
+// miniatura: ten sam plik z dopiskiem _m (np. abc.webp -> abc_m.webp), max 480 px — do kart na listach
+const miniatura = p => p ? p.replace(/(\.[a-z0-9]+)$/i, '_m$1') : p;
+const zMini = L => L.filter(Boolean).flatMap(p => [p, miniatura(p)]);
+async function zrobMiniature(blob) {
+  const bmp = await createImageBitmap(blob);
+  const s = Math.min(1, 480 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  let b = await new Promise(r => c.toBlob(r, 'image/webp', 0.8));
+  if (!b || b.type !== 'image/webp') b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
+  return b;
+}
 async function wyslijZrzut(blob) {
   const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
   const path = `${me.user.id}/${crypto.randomUUID()}.${ext}`;
-  const { error } = await sb.storage.from('zrzuty').upload(path, blob, { contentType: blob.type, upsert: false });
+  const { error } = await sb.storage.from('zrzuty').upload(path, blob, { contentType: blob.type, upsert: false, cacheControl: '604800' });
   if (error) throw error;
+  try { const m = await zrobMiniature(blob); await sb.storage.from('zrzuty').upload(miniatura(path), m, { contentType: m.type, upsert: false, cacheControl: '604800' }); } catch (_) {}
   return path;
 }
-const URLS = new Map();
-async function adresy(paths) {
-  const need = [...new Set(paths.filter(p => p && !URLS.has(p)))];
-  if (need.length) {
-    const { data } = await sb.storage.from('zrzuty').createSignedUrls(need, 3600);
-    for (const x of data || []) if (x.signedUrl) URLS.set(x.path, x.signedUrl);
-  }
-  return p => URLS.get(p) || null;
+// podpisane adresy zdjęć: ważne 6 h i pamiętane w przeglądarce, żeby przeglądarka mogła brać zdjęcia z pamięci podręcznej
+const URL_KEY = 'dziennik-tradera-adresy', URL_WAZNOSC = 6 * 3600, URL_ZAPAS = 1800;
+const URLS = new Map(), BRAK = new Set();
+try { const now = Date.now() / 1000; for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem(URL_KEY) || '{}'))) if (v && v.exp - now > URL_ZAPAS) URLS.set(k, v); } catch (_) {}
+const swiezy = p => { const v = p && URLS.get(p); return v && v.exp - Date.now() / 1000 > URL_ZAPAS ? v : null; };
+function zapiszUrls() { try { const o = {}; for (const [k, v] of URLS) if (swiezy(k)) o[k] = v; localStorage.setItem(URL_KEY, JSON.stringify(o)); } catch (_) {} }
+function wyczyscUrls() { URLS.clear(); BRAK.clear(); try { localStorage.removeItem(URL_KEY); } catch (_) {} }
+async function podpisz(paths) {
+  const need = [...new Set(paths.filter(p => p && !swiezy(p) && !BRAK.has(p)))];
+  if (!need.length) return;
+  const exp = Math.floor(Date.now() / 1000) + URL_WAZNOSC;
+  const { data } = await sb.storage.from('zrzuty').createSignedUrls(need, URL_WAZNOSC);
+  for (const x of data || []) { if (x.signedUrl && !x.error) URLS.set(x.path, { u: x.signedUrl, exp }); else if (x.path) BRAK.add(x.path); }
+  zapiszUrls();
+}
+async function adresy(paths, mini) {
+  const P = paths.filter(Boolean);
+  if (mini) { await podpisz(P.map(miniatura)); await podpisz(P.filter(p => !swiezy(miniatura(p)))); }
+  else await podpisz(P);
+  return p => { if (!p) return null; const v = (mini && swiezy(miniatura(p))) || swiezy(p); return v ? v.u : null; };
 }
 function ladowanie(txt = 'Ładowanie…') {
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
@@ -113,7 +145,7 @@ async function wczytajMnie() {
   pomiar.profil = Math.round(performance.now() - t);
   me = { user: session.user, profile };
 }
-sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { me = null; URLS.clear(); route(); } });
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { me = null; wyczyscUrls(); route(); } });
 
 // ---------- ekran logowania / rejestracji ----------
 function ekranLogowania() {
@@ -251,7 +283,7 @@ async function widokGlownej() {
       .order('created_at', { ascending: false }).range(od, od + NA_STRONE - 1)]);
     if (error) { toast(polskiBlad(error)); }
     const L = tr || []; od += L.length;
-    const url = await adresy(L.flatMap(t => [t.zrzut1, t.zrzut2]));
+    const url = await adresy(L.flatMap(t => [t.zrzut1, t.zrzut2]), true);
     for (const t of L) lista.append(kartaTrade(t, url, nicki.get(t.user_id) || { id: t.user_id, nick: '?' }, t.user_id === me.user.id, true));
     if (!od) lista.replaceWith(h('div', { class: 'empty' }, 'Nikt jeszcze nie dodał trade’a. Bądź pierwszy — kliknij „+ Dodaj trade”.'));
     wiecej.disabled = false; wiecej.textContent = 'Pokaż starsze';
@@ -278,7 +310,7 @@ async function widokProfilu(uid) {
     const L = list.filter(t => (!fK.value || t.typ === fK.value) && (!fW.value || t.wynik === fW.value) && (!fS.value || sesja(t.open_utc) === fS.value));
     statBox.replaceChildren(kartyStat(L));
     if (!L.length) { gridBox.replaceChildren(h('div', { class: 'empty' }, mine ? (me.profile.zatwierdzony ? 'Nie masz jeszcze trade’ów — kliknij „+ Dodaj trade”.' : 'Brak trade’ów.') : 'Brak trade’ów do pokazania.')); return; }
-    const url = await adresy(L.flatMap(t => [t.zrzut1, t.zrzut2]));
+    const url = await adresy(L.flatMap(t => [t.zrzut1, t.zrzut2]), true);
     gridBox.replaceChildren(h('div', { class: 'grid' }, L.map(t => kartaTrade(t, url, p, mine))));
   }
   for (const f of [fK, fW, fS]) f.addEventListener('change', rysuj);
@@ -324,7 +356,7 @@ async function usun(t) {
     h('button', { class: 'btn danger', onclick: async () => {
       const { error } = await sb.from('trades').delete().eq('id', t.id);
       if (error) { toast(polskiBlad(error)); return; }
-      const files = [t.zrzut1, t.zrzut2].filter(Boolean);
+      const files = zMini([t.zrzut1, t.zrzut2]);
       if (files.length) await sb.storage.from('zrzuty').remove(files);
       zamknij(); toast('Usunięto trade.'); route();
     } }, 'Usuń na zawsze'));
@@ -419,9 +451,9 @@ function formularz(t) {
         notatka: opis.value.slice(0, 1000), zrzut1: sciezki[0], zrzut2: sciezki[1] };
       const q = edycja ? sb.from('trades').update(rec).eq('id', t.id) : sb.from('trades').insert(rec);
       const { error } = await q;
-      if (error) { if (nowe.length) await sb.storage.from('zrzuty').remove(nowe); throw error; }
+      if (error) { if (nowe.length) await sb.storage.from('zrzuty').remove(zMini(nowe)); throw error; }
       const stare = st.slots.map(s => s.usunieto).filter(Boolean);
-      if (stare.length) await sb.storage.from('zrzuty').remove(stare);
+      if (stare.length) await sb.storage.from('zrzuty').remove(zMini(stare));
       zamknij(); toast(edycja ? 'Zapisano zmiany.' : 'Dodano trade.');
       location.hash = '#/profil/' + (t?.user_id || me.user.id); route();
     } catch (e) { err.textContent = polskiBlad(e); zapisz.disabled = false; zapisz.textContent = 'Zapisz'; }
@@ -575,7 +607,8 @@ async function route() {
   if (!me.profile) await wczytajMnie();
   const [, a, b] = (location.hash || '').split('/');
   const nr = (route.nr = (route.nr || 0) + 1);
-  const t0 = setTimeout(() => { if (route.nr === nr) $('#app').replaceChildren(ladowanie()); }, 250);
+  // przy przechodzeniu między zakładkami nie zasłaniamy strony — tylko cienki pasek u góry, jeśli trwa to dłużej
+  const t0 = setTimeout(() => { if (route.nr === nr) document.body.classList.add('wczyt'); }, 150);
   try {
     if (a === 'profil' && b && /^[0-9a-f-]{36}$/.test(b)) await widokProfilu(b);
     else if (a === 'traderzy') await widokTraderow();
@@ -584,7 +617,15 @@ async function route() {
     else if (!a) await widokGlownej();
     else { location.replace('#/'); }
   } catch (e) { toast(polskiBlad(e)); }
-  finally { clearTimeout(t0); }
+  finally { clearTimeout(t0); if (route.nr === nr) document.body.classList.remove('wczyt'); }
 }
 window.addEventListener('hashchange', route);
-(async () => { await wczytajMnie(); const t = performance.now(); await route(); if (me) { pomiar.widok = Math.round(performance.now() - t); zapiszPomiar(); } })();
+(async () => {
+  try { await wczytajMnie(); }
+  catch (e) {
+    $('#app').replaceChildren(h('div', { class: 'boot' }, h('div', { class: 'ld' }, h('span', null, 'Nie udało się połączyć z serwerem (' + polskiBlad(e) + ').'),
+      h('button', { class: 'btn', onclick: () => location.reload() }, 'Spróbuj ponownie'))));
+    return;
+  }
+  const t = performance.now(); await route(); if (me) { pomiar.widok = Math.round(performance.now() - t); zapiszPomiar(); }
+})();
