@@ -135,6 +135,9 @@ a.logo{color:var(--tx)}a.logo:hover{opacity:.85}
 .autor .mu{font-weight:400;font-size:12px;margin-left:auto}
 .podtytul{margin:-6px 0 16px}
 .more{display:flex;justify-content:center;margin-top:18px}
+.srodek{text-align:center}
+.grid.feed{grid-template-columns:repeat(auto-fit,300px);justify-content:center}
+@media (max-width:700px){.grid.feed{grid-template-columns:minmax(0,1fr)}}
 .czat{position:fixed;right:20px;bottom:0;width:360px;z-index:45;background:var(--pan);border:1px solid var(--bd);border-bottom:0;border-radius:12px 12px 0 0;box-shadow:0 -8px 30px rgba(0,0,0,.45);display:flex;flex-direction:column}
 .czhead{display:flex;align-items:center;gap:9px;width:100%;padding:11px 14px;background:none;border:0;border-radius:12px 12px 0 0;color:var(--tx);cursor:pointer;text-align:left}
 .czhead:hover{background:var(--pan2)}

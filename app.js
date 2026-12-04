@@ -455,7 +455,7 @@ async function widokGlownej() {
   const NA_STRONE = 30;
   let od = 0;
   const nickiP = sb.from('profiles').select('id,nick,avatar').then(async r => { const L = r.data || []; await adresyProf(L.map(p => p.avatar)); return new Map(L.map(p => [p.id, p])); });
-  const lista = h('div', { class: 'grid' });
+  const lista = h('div', { class: 'grid feed' });
   const wiecej = h('button', { class: 'btn ghost', onclick: () => dociagnij() }, 'Pokaż starsze');
   const stopka = h('div', { class: 'more' }, wiecej);
   async function dociagnij() {
@@ -470,7 +470,7 @@ async function widokGlownej() {
     wiecej.disabled = false; wiecej.textContent = 'Pokaż starsze';
     stopka.hidden = L.length < NA_STRONE;
   }
-  app.replaceChildren(uklad('glowna', h('h1', null, 'Najnowsze trade’y'), h('div', { class: 'mu podtytul' }, 'Ostatnio dodane przez wszystkich — kliknij kartę, żeby zobaczyć szczegóły, albo nick, żeby wejść na profil.'), lista, stopka));
+  app.replaceChildren(uklad('glowna', h('h1', { class: 'srodek' }, 'Najnowsze trade’y'), h('div', { class: 'mu podtytul srodek' }, 'Ostatnio dodane przez wszystkich — kliknij kartę, żeby zobaczyć szczegóły, albo nick, żeby wejść na profil.'), lista, stopka));
   await dociagnij();
 }
 
