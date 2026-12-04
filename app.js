@@ -621,11 +621,19 @@ async function route() {
 }
 window.addEventListener('hashchange', route);
 (async () => {
+  // animacja startowa: zawsze jeden pełny cykl przy wejściu / odświeżeniu; strona rysuje się pod nią w tym czasie
+  const boot = $('#boot'), linia = boot && boot.querySelector('.l');
+  const cykl = (linia && parseFloat(getComputedStyle(linia).animationDuration) * 1000) || 1600;
+  // czekamy do końca bieżącego cyklu animacji (liczonego od jej faktycznego startu), więc zawsze kończy się w całości
+  const doKonca = () => { const an = linia && linia.getAnimations ? linia.getAnimations()[0] : null; const ct = an ? Number(an.currentTime) || 0 : 0; return cykl - (ct % cykl); };
+  const schowaj = async () => { if (!boot) return; await new Promise(r => setTimeout(r, doKonca())); boot.classList.add('znika'); setTimeout(() => boot.remove(), 300); };
   try { await wczytajMnie(); }
   catch (e) {
+    schowaj();
     $('#app').replaceChildren(h('div', { class: 'boot' }, h('div', { class: 'ld' }, h('span', null, 'Nie udało się połączyć z serwerem (' + polskiBlad(e) + ').'),
       h('button', { class: 'btn', onclick: () => location.reload() }, 'Spróbuj ponownie'))));
     return;
   }
   const t = performance.now(); await route(); if (me) { pomiar.widok = Math.round(performance.now() - t); zapiszPomiar(); }
+  schowaj();
 })();
