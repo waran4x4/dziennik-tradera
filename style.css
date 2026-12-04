@@ -166,6 +166,15 @@ a.logo{color:var(--tx)}a.logo:hover{opacity:.85}
 .czform textarea{min-height:0;resize:none}
 .czdol{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
 .czlicz{font-size:12px}
+.czform{position:relative}
+.czpodp{position:absolute;left:10px;right:10px;bottom:calc(100% - 4px);background:var(--pan2);border:1px solid var(--bd);border-radius:10px;padding:4px;box-shadow:0 -8px 24px rgba(0,0,0,.45);z-index:5;display:grid;gap:2px}
+.czpodp-el{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:0;border-radius:7px;background:none;color:var(--tx);cursor:pointer;text-align:left;font:inherit;font-size:14px}
+.czpodp-el.on,.czpodp-el:hover{background:var(--pan)}
+.czpodp-el .avatar.mini{width:20px;height:20px;font-size:10px}
+.czwzm{color:var(--ac);font-weight:600}
+.czwzm.ja{color:var(--ye);background:rgba(250,200,60,.12);border-radius:4px;padding:0 3px}
+.czmsg.wzm{border-color:#6b5a1c;box-shadow:inset 3px 0 0 var(--ye)}
+.czbadge.at{background:var(--ye);color:#1b1500}
 @media (max-width:640px){.czat{right:8px;left:8px;width:auto}.czat.open .czbody{height:72vh}}
 .czmeta .avatar.mini{width:20px;height:20px;font-size:10px}
 .avatar{overflow:hidden}

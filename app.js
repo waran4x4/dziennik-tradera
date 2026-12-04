@@ -299,7 +299,7 @@ function usunCzat() { if (!czatEl) return; try { czatEl.zamknijKanal(); } catch 
 const CZAT_KEY = 'dziennik-tradera-czat-otwarty';
 function panelCzatu() {
   const NA_RAZ = 50, wiad = new Map();
-  let najstarsza = null, nicki = new Map(), pierwszeLaczenie = true, nowe = 0, otwarty = false;
+  let najstarsza = null, nicki = new Map(), pierwszeLaczenie = true, nowe = 0, wzmianki = 0, otwarty = false;
   try { otwarty = localStorage.getItem(CZAT_KEY) === '1'; } catch (_) {}
   const kropka = h('span', { class: 'czkropka', title: 'łączenie…' });
   const znaczek = h('span', { class: 'czbadge', hidden: true });
@@ -309,15 +309,63 @@ function panelCzatu() {
   const lista = h('div', { class: 'czlista' }, starsze);
   const pusto = h('div', { class: 'mu czpusto', hidden: true }, 'Brak wiadomości — napisz pierwszą.');
   const licznik = h('span', { class: 'mu czlicz' }, '0/500');
-  const pole = h('textarea', { rows: '2', maxlength: '500', placeholder: 'Napisz wiadomość… (Enter — wyślij, Shift+Enter — nowa linia)' });
+  const pole = h('textarea', { rows: '2', maxlength: '500', placeholder: 'Napisz wiadomość… (@ — oznacz kogoś, Enter — wyślij, Shift+Enter — nowa linia)' });
   const btn = h('button', { class: 'btn sm', onclick: () => wyslij() }, 'Wyślij');
+  const podp = h('div', { class: 'czpodp', hidden: true, role: 'listbox', 'aria-label': 'Oznacz osobę' });
   const panel = h('aside', { class: 'czat', 'aria-label': 'Czat na żywo' }, glowka,
-    h('div', { class: 'czbody' }, lista, pusto, h('div', { class: 'czform' }, pole, h('div', { class: 'czdol' }, licznik, btn))));
+    h('div', { class: 'czbody' }, lista, pusto, h('div', { class: 'czform' }, podp, pole, h('div', { class: 'czdol' }, licznik, btn))));
+  // ---- oznaczanie @nick ----
+  const ZN = 'A-Za-z0-9_.ąćęłńóśźżĄĆĘŁŃÓŚŹŻ-';
+  const reWzm = new RegExp('(^|[^A-Za-z0-9_])@([' + ZN + ']{1,24})', 'g');
+  const reWpis = new RegExp('(^|[^A-Za-z0-9_])@([' + ZN + ']{0,24})$');
+  function tekstZWzm(t) {
+    const mapa = new Map(); for (const p of nicki.values()) if (p?.nick) mapa.set(p.nick.toLowerCase(), p);
+    const out = []; let ost = 0, mnie = false, x;
+    reWzm.lastIndex = 0;
+    while ((x = reWzm.exec(t))) {
+      let n = x[2];
+      while (n && !mapa.has(n.toLowerCase()) && /[.-]$/.test(n)) n = n.slice(0, -1);
+      const p = n && mapa.get(n.toLowerCase());
+      if (!p) continue;
+      const at = x.index + x[1].length;
+      if (at > ost) out.push(t.slice(ost, at));
+      const ja = p.id === me.user.id; if (ja) mnie = true;
+      out.push(h('a', { class: 'czwzm' + (ja ? ' ja' : ''), href: '#/profil/' + p.id }, '@' + p.nick));
+      ost = at + 1 + n.length; reWzm.lastIndex = ost;
+    }
+    if (ost < t.length) out.push(t.slice(ost));
+    return { tresc: out, mnie };
+  }
+  let podpL = [], podpI = 0, podpOd = -1;
+  function zamknijPodp() { podp.hidden = true; podpL = []; podpI = 0; }
+  function rysujPodp() {
+    podp.replaceChildren(...podpL.map((p, i) => h('button', { type: 'button', class: 'czpodp-el' + (i === podpI ? ' on' : ''), role: 'option', 'aria-selected': String(i === podpI),
+      onmousedown: e => { e.preventDefault(); wstawNick(p); } }, awatar(p, 'mini'), h('span', null, '@' + p.nick))));
+    podp.hidden = false;
+  }
+  function aktualizujPodp() {
+    const poz = pole.selectionStart;
+    if (poz !== pole.selectionEnd) return zamknijPodp();
+    const x = pole.value.slice(0, poz).match(reWpis);
+    if (!x) return zamknijPodp();
+    const q = x[2].toLowerCase();
+    podpL = [...nicki.values()].filter(p => p?.nick && p.id !== me.user.id && p.nick !== '?' && p.nick.toLowerCase().startsWith(q))
+      .sort((a, b) => a.nick.localeCompare(b.nick, 'pl')).slice(0, 6);
+    if (!podpL.length) return zamknijPodp();
+    podpOd = poz - x[2].length - 1; podpI = Math.min(podpI, podpL.length - 1);
+    rysujPodp();
+  }
+  function wstawNick(p) {
+    const poz = pole.selectionStart, v = pole.value;
+    pole.value = (v.slice(0, podpOd) + '@' + p.nick + ' ' + v.slice(poz)).slice(0, 500);
+    const k = Math.min(podpOd + p.nick.length + 2, pole.value.length); pole.setSelectionRange(k, k);
+    zamknijPodp(); licznik.textContent = pole.value.length + '/500'; pole.focus();
+  }
   function przelacz(stan = !otwarty) {
     otwarty = stan;
     panel.classList.toggle('open', otwarty); glowka.setAttribute('aria-expanded', String(otwarty));
     try { localStorage.setItem(CZAT_KEY, otwarty ? '1' : '0'); } catch (_) {}
-    if (otwarty) { nowe = 0; znaczek.hidden = true; lista.scrollTop = lista.scrollHeight; setTimeout(() => { lista.scrollTop = lista.scrollHeight; pole.focus({ preventScroll: true }); }, 280); }
+    if (otwarty) { nowe = 0; wzmianki = 0; znaczek.hidden = true; znaczek.classList.remove('at'); lista.scrollTop = lista.scrollHeight; setTimeout(() => { lista.scrollTop = lista.scrollHeight; pole.focus({ preventScroll: true }); }, 280); }
   }
   const nick = async id => {
     if (!nicki.has(id)) { const { data } = await sb.from('profiles').select('id,nick,avatar').eq('id', id).maybeSingle(); if (data) await adresyProf([data.avatar]); nicki.set(id, data || { id, nick: '?' }); }
@@ -327,10 +375,13 @@ function panelCzatu() {
   const odswiezPusto = () => { pusto.hidden = wiad.size > 0; };
   function wiersz(m, p) {
     const moj = m.user_id === me.user.id;
-    return h('div', { class: 'czmsg' + (moj ? ' moj' : '') },
+    const { tresc, mnie } = tekstZWzm(m.tresc);
+    const el = h('div', { class: 'czmsg' + (moj ? ' moj' : '') + (mnie && !moj ? ' wzm' : '') },
       h('div', { class: 'czmeta' }, awatar(p, 'mini'), h('a', { href: '#/profil/' + m.user_id }, p.nick), h('span', { class: 'mu' }, godzinaCzat(m.created_at)),
         (moj || me.profile?.admin) ? h('button', { class: 'czdel', title: 'Usuń wiadomość', 'aria-label': 'Usuń wiadomość', onclick: () => usunWiad(m.id) }, '×') : null),
-      h('div', { class: 'cztxt' }, m.tresc));
+      h('div', { class: 'cztxt' }, tresc));
+    el.doMnie = mnie && !moj;
+    return el;
   }
   async function dodaj(m, naKoniec = true, naZywo = false) {
     if (wiad.has(m.id)) return;
@@ -339,7 +390,11 @@ function panelCzatu() {
     const el = wiersz(m, p); wiad.set(m.id, el);
     if (naKoniec) { const dol = blisko() || m.user_id === me.user.id; lista.append(el); if (dol) lista.scrollTop = lista.scrollHeight; }
     else starsze.after(el);
-    if (naZywo && !otwarty && m.user_id !== me.user.id) { nowe++; znaczek.textContent = nowe > 99 ? '99+' : String(nowe); znaczek.hidden = false; }
+    if (naZywo && !otwarty && m.user_id !== me.user.id) {
+      nowe++; if (el.doMnie) wzmianki++;
+      znaczek.textContent = (wzmianki ? '@ ' : '') + (nowe > 99 ? '99+' : String(nowe)); znaczek.hidden = false; znaczek.classList.toggle('at', wzmianki > 0);
+      znaczek.title = wzmianki ? 'Ktoś Cię oznaczył' : 'Nowe wiadomości';
+    }
     odswiezPusto();
   }
   function zdejmij(id) { const el = wiad.get(id); if (el) { el.remove(); wiad.delete(id); } odswiezPusto(); }
@@ -376,8 +431,18 @@ function panelCzatu() {
     if (error) { toast(polskiBlad(error)); return; }
     zdejmij(id);
   }
-  pole.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); wyslij(); } });
-  pole.addEventListener('input', () => { licznik.textContent = pole.value.length + '/500'; });
+  pole.addEventListener('keydown', e => {
+    if (!podp.hidden && podpL.length && !e.isComposing) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); podpI = (podpI + 1) % podpL.length; rysujPodp(); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); podpI = (podpI - 1 + podpL.length) % podpL.length; rysujPodp(); return; }
+      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { e.preventDefault(); wstawNick(podpL[podpI]); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); zamknijPodp(); return; }
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); wyslij(); }
+  });
+  pole.addEventListener('input', () => { licznik.textContent = pole.value.length + '/500'; aktualizujPodp(); });
+  pole.addEventListener('click', aktualizujPodp);
+  pole.addEventListener('blur', () => setTimeout(zamknijPodp, 150));
   (async () => {
     const { data } = await sb.from('profiles').select('id,nick,avatar');
     await adresyProf((data || []).map(p => p.avatar));
