@@ -259,6 +259,99 @@ function kartyStat(list) {
     k('Short', `${ss.n} · ${ss.wr == null ? '—' : fmt(ss.wr, 0) + '%'} · ${fmtRR(ss.suma)}`, cls(ss.suma)));
 }
 
+// ---------- czat na żywo (prawa kolumna strony głównej) ----------
+const sprzataj = [];   // funkcje sprzątające wywoływane przy zmianie widoku (np. zamknięcie kanału czatu)
+function godzinaCzat(iso) {
+  const d = new Date(iso), g = d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? g : d.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit' }) + ' ' + g;
+}
+function panelCzatu(nickiP) {
+  const NA_RAZ = 50, wiad = new Map();
+  let najstarsza = null, nicki = new Map(), pierwszeLaczenie = true;
+  const status = h('span', { class: 'czstatus' }, 'łączenie…');
+  const starsze = h('button', { class: 'btn ghost sm czstarsze', hidden: true, onclick: () => wczytaj(true) }, 'Pokaż starsze');
+  const lista = h('div', { class: 'czlista' }, starsze);
+  const pusto = h('div', { class: 'mu czpusto', hidden: true }, 'Brak wiadomości — napisz pierwszą.');
+  const licznik = h('span', { class: 'mu czlicz' }, '0/500');
+  const pole = h('textarea', { rows: '2', maxlength: '500', placeholder: 'Napisz wiadomość… (Enter — wyślij, Shift+Enter — nowa linia)' });
+  const btn = h('button', { class: 'btn sm', onclick: () => wyslij() }, 'Wyślij');
+  const nick = async id => {
+    if (!nicki.has(id)) { const { data } = await sb.from('profiles').select('id,nick').eq('id', id).maybeSingle(); nicki.set(id, data || { id, nick: '?' }); }
+    return nicki.get(id);
+  };
+  const blisko = () => lista.scrollHeight - lista.scrollTop - lista.clientHeight < 80;
+  const odswiezPusto = () => { pusto.hidden = wiad.size > 0; };
+  function wiersz(m, p) {
+    const moj = m.user_id === me.user.id;
+    return h('div', { class: 'czmsg' + (moj ? ' moj' : '') },
+      h('div', { class: 'czmeta' }, h('a', { href: '#/profil/' + m.user_id }, p.nick), h('span', { class: 'mu' }, godzinaCzat(m.created_at)),
+        (moj || me.profile?.admin) ? h('button', { class: 'czdel', title: 'Usuń wiadomość', 'aria-label': 'Usuń wiadomość', onclick: () => usunWiad(m.id) }, '×') : null),
+      h('div', { class: 'cztxt' }, m.tresc));
+  }
+  async function dodaj(m, naKoniec = true) {
+    if (wiad.has(m.id)) return;
+    const p = await nick(m.user_id);
+    if (wiad.has(m.id)) return;
+    const el = wiersz(m, p); wiad.set(m.id, el);
+    if (naKoniec) { const dol = blisko() || m.user_id === me.user.id; lista.append(el); if (dol) lista.scrollTop = lista.scrollHeight; }
+    else starsze.after(el);
+    odswiezPusto();
+  }
+  function zdejmij(id) { const el = wiad.get(id); if (el) { el.remove(); wiad.delete(id); } odswiezPusto(); }
+  async function wczytaj(tylkoStarsze) {
+    let q = sb.from('czat').select('id,user_id,tresc,created_at').order('created_at', { ascending: false }).limit(NA_RAZ);
+    if (tylkoStarsze && najstarsza) q = q.lt('created_at', najstarsza);
+    const { data, error } = await q;
+    if (error) { toast(polskiBlad(error)); return; }
+    const L = data || [];
+    if (L.length) { const o = L[L.length - 1].created_at; if (!najstarsza || o < najstarsza) najstarsza = o; }
+    if (tylkoStarsze) {
+      const h0 = lista.scrollHeight;
+      for (const m of L) await dodaj(m, false);
+      lista.scrollTop += lista.scrollHeight - h0;
+      starsze.hidden = L.length < NA_RAZ;
+    } else {
+      const doDolu = blisko() || !wiad.size;
+      for (const m of L.slice().reverse()) await dodaj(m, true);
+      if (doDolu) lista.scrollTop = lista.scrollHeight;
+      if (pierwszeLaczenie) starsze.hidden = L.length < NA_RAZ;
+    }
+    odswiezPusto();
+  }
+  async function wyslij() {
+    const t = pole.value.trim();
+    if (!t || btn.disabled) return;
+    btn.disabled = true;
+    const { data, error } = await sb.from('czat').insert({ tresc: t }).select('id,user_id,tresc,created_at').single();
+    btn.disabled = false;
+    if (error) { toast(polskiBlad(error)); return; }
+    pole.value = ''; licznik.textContent = '0/500'; pole.focus();
+    await dodaj(data);
+  }
+  async function usunWiad(id) {
+    const { error } = await sb.from('czat').delete().eq('id', id);
+    if (error) { toast(polskiBlad(error)); return; }
+    zdejmij(id);
+  }
+  pole.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); wyslij(); } });
+  pole.addEventListener('input', () => { licznik.textContent = pole.value.length + '/500'; });
+  nickiP.then(async m => { nicki = new Map(m); await wczytaj(false); pierwszeLaczenie = false; });
+  const kanal = sb.channel('czat-' + crypto.randomUUID())
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'czat' }, p => { if (p.new?.id) dodaj(p.new); })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'czat' }, p => { if (p.old?.id) zdejmij(p.old.id); })
+    .subscribe(s => {
+      const ok = s === 'SUBSCRIBED';
+      status.textContent = ok ? 'na żywo' : (s === 'CLOSED' ? 'rozłączono' : 'łączenie…');
+      status.classList.toggle('ok', ok);
+      if (ok && !pierwszeLaczenie) wczytaj(false);   // po ponownym połączeniu dociągnij to, co przyszło w przerwie
+    });
+  sprzataj.push(() => sb.removeChannel(kanal));
+  return h('aside', { class: 'czat', 'aria-label': 'Czat na żywo' },
+    h('div', { class: 'czhead' }, h('b', null, 'Czat na żywo'), status),
+    lista, pusto,
+    h('div', { class: 'czform' }, pole, h('div', { class: 'czdol' }, licznik, btn)));
+}
+
 // ---------- strona główna ----------
 function temu(iso) {
   const s = Math.round((Date.now() - new Date(iso)) / 1000);
@@ -289,7 +382,9 @@ async function widokGlownej() {
     wiecej.disabled = false; wiecej.textContent = 'Pokaż starsze';
     stopka.hidden = L.length < NA_STRONE;
   }
-  app.replaceChildren(uklad('glowna', h('h1', null, 'Najnowsze trade’y'), h('div', { class: 'mu podtytul' }, 'Ostatnio dodane przez wszystkich — kliknij kartę, żeby zobaczyć szczegóły, albo nick, żeby wejść na profil.'), lista, stopka));
+  app.replaceChildren(uklad('glowna', h('div', { class: 'glowna' },
+    h('div', { class: 'feed' }, h('h1', null, 'Najnowsze trade’y'), h('div', { class: 'mu podtytul' }, 'Ostatnio dodane przez wszystkich — kliknij kartę, żeby zobaczyć szczegóły, albo nick, żeby wejść na profil.'), lista, stopka),
+    panelCzatu(nickiP))));
   await dociagnij();
 }
 
@@ -603,6 +698,7 @@ async function widokAdmina() {
 // ---------- router ----------
 async function route() {
   zamknij();
+  while (sprzataj.length) { try { sprzataj.pop()(); } catch (_) {} }
   if (!me) { $('#app').replaceChildren(ekranLogowania()); return; }
   if (!me.profile) await wczytajMnie();
   const [, a, b] = (location.hash || '').split('/');

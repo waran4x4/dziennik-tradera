@@ -135,6 +135,30 @@ a.logo{color:var(--tx)}a.logo:hover{opacity:.85}
 .autor .mu{font-weight:400;font-size:12px;margin-left:auto}
 .podtytul{margin:-6px 0 16px}
 .more{display:flex;justify-content:center;margin-top:18px}
+.glowna{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
+.czat{position:sticky;top:72px;height:calc(100vh - 92px);min-height:360px;display:flex;flex-direction:column;background:var(--pan);border:1px solid var(--bd);border-radius:12px;overflow:hidden}
+.czhead{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--bd)}
+.czstatus{font-size:12px;color:var(--mu);display:flex;align-items:center;gap:6px}
+.czstatus::before{content:'';width:8px;height:8px;border-radius:50%;background:#6b7487}
+.czstatus.ok::before{background:var(--gr)}
+.czlista{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.czstarsze{align-self:center}
+.czmsg{background:var(--pan2);border:1px solid var(--bd);border-radius:10px;padding:7px 10px;max-width:92%;align-self:flex-start}
+.czmsg.moj{align-self:flex-end;border-color:#2b4a85;background:#15213a}
+.czmeta{display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:2px}
+.czmeta a{color:var(--tx);font-weight:600}
+.czmeta a:hover{color:var(--ac)}
+.czdel{margin-left:auto;background:none;border:0;color:var(--mu);cursor:pointer;font-size:16px;line-height:1;padding:0 2px;opacity:0;transition:opacity .15s}
+.czmsg:hover .czdel,.czdel:focus-visible{opacity:1}
+.czdel:hover{color:var(--rd)}
+@media (hover:none){.czdel{opacity:1}}
+.cztxt{white-space:pre-wrap;word-break:break-word;font-size:14px}
+.czpusto{padding:0 14px 10px;font-size:13px}
+.czform{border-top:1px solid var(--bd);padding:10px}
+.czform textarea{min-height:0;resize:none}
+.czdol{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
+.czlicz{font-size:12px}
+@media (max-width:980px){.glowna{grid-template-columns:1fr}.czat{position:static;height:460px;order:-1}}
 .adm{overflow-x:auto;margin-bottom:18px;background:var(--pan);border:1px solid var(--bd);border-radius:12px}
 .adm td{white-space:nowrap;vertical-align:middle}
 .akcje{display:flex;gap:6px;flex-wrap:wrap}
