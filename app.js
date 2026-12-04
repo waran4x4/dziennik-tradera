@@ -91,11 +91,26 @@ function ladowanie(txt = 'Ładowanie…') {
 }
 function lightbox(src) { const o = h('div', { class: 'lb', onclick: () => o.remove() }, h('img', { src, alt: 'zrzut' })); document.body.append(o); }
 
+// ---------- pomiar czasu ładowania (zapis lokalny, tylko na tym urządzeniu) ----------
+const CZASY_KEY = 'dziennik-tradera-czasy';
+const pomiar = {};
+function zapiszPomiar() {
+  try {
+    const L = JSON.parse(localStorage.getItem(CZASY_KEY) || '[]');
+    L.unshift({ d: new Date().toISOString(), ...pomiar, razem: Math.round(performance.now()) });
+    localStorage.setItem(CZASY_KEY, JSON.stringify(L.slice(0, 10)));
+  } catch (_) {}
+}
+
 // ---------- sesja i profil ----------
 async function wczytajMnie() {
+  let t = performance.now();
   const { data: { session } } = await sb.auth.getSession();
+  pomiar.sesja = Math.round(performance.now() - t);
   if (!session) { me = null; return; }
+  t = performance.now();
   const { data: profile } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+  pomiar.profil = Math.round(performance.now() - t);
   me = { user: session.user, profile };
 }
 sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { me = null; URLS.clear(); route(); } });
@@ -226,15 +241,14 @@ async function widokGlownej() {
   if (!me.profile?.zatwierdzony) { app.replaceChildren(uklad('glowna', h('h1', null, 'Najnowsze trade’y'), h('div', { class: 'empty' }, 'Trade’y innych zobaczysz po zatwierdzeniu konta.'))); return; }
   const NA_STRONE = 30;
   let od = 0;
-  const { data: profs } = await sb.from('profiles').select('id,nick');
-  const nicki = new Map((profs || []).map(p => [p.id, p]));
+  const nickiP = sb.from('profiles').select('id,nick').then(r => new Map((r.data || []).map(p => [p.id, p])));
   const lista = h('div', { class: 'grid' });
   const wiecej = h('button', { class: 'btn ghost', onclick: () => dociagnij() }, 'Pokaż starsze');
   const stopka = h('div', { class: 'more' }, wiecej);
   async function dociagnij() {
     wiecej.disabled = true; wiecej.textContent = 'Ładowanie…';
-    const { data: tr, error } = await sb.from('trades').select('id,user_id,symbol,typ,wynik,rr,zysk,open_utc,created_at,setup,notatka,zrzut1,zrzut2')
-      .order('created_at', { ascending: false }).range(od, od + NA_STRONE - 1);
+    const [nicki, { data: tr, error }] = await Promise.all([nickiP, sb.from('trades').select('id,user_id,symbol,typ,wynik,rr,zysk,open_utc,created_at,setup,notatka,zrzut1,zrzut2')
+      .order('created_at', { ascending: false }).range(od, od + NA_STRONE - 1)]);
     if (error) { toast(polskiBlad(error)); }
     const L = tr || []; od += L.length;
     const url = await adresy(L.flatMap(t => [t.zrzut1, t.zrzut2]));
@@ -449,6 +463,17 @@ async function widokTraderow() {
 }
 
 // ---------- ustawienia ----------
+function boxCzasy() {
+  let L = [];
+  try { L = JSON.parse(localStorage.getItem(CZASY_KEY) || '[]'); } catch (_) {}
+  const s = v => v == null ? '—' : (v / 1000).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' s';
+  return h('div', { class: 'box' }, h('h3', null, 'Szybkość ładowania (to urządzenie)'),
+    h('div', { class: 'mu' }, 'Ostatnie otwarcia strony. Jeśli strona znów długo się ładuje, zrób zrzut tej tabelki.'),
+    L.length ? h('div', { class: 'adm' }, h('table', { class: 't' },
+      h('tr', null, ...['Kiedy', 'Sesja', 'Profil', 'Widok', 'Razem'].map(x => h('th', null, x))),
+      L.map(x => h('tr', null, h('td', null, plDate(x.d)), h('td', null, s(x.sesja)), h('td', null, s(x.profil)), h('td', null, s(x.widok)), h('td', null, s(x.razem))))))
+      : h('div', { class: 'mu' }, 'Brak pomiarów.'));
+}
 function widokUstawien() {
   const p = me.profile || {};
   const nick = h('input', { type: 'text', maxlength: 24, value: p.nick || '' });
@@ -478,6 +503,7 @@ function widokUstawien() {
       h('label', { class: 'chk' }, pub, 'Profil publiczny — inni zatwierdzeni traderzy widzą moje trade’y'), e1, zap),
     h('div', { class: 'box' }, h('h3', null, 'Zmiana hasła'),
       h('label', { class: 'f' }, h('span', null, 'Nowe hasło (min. 10 znaków, litery i cyfry)'), p1), h('label', { class: 'f' }, h('span', null, 'Powtórz'), p2), e2, zh),
+    boxCzasy(),
     h('div', { class: 'box' }, h('h3', null, 'Konto'), h('div', { class: 'mu' }, 'Zalogowany jako ' + (me.user.email || '')),
       h('div', { class: 'acts' }, h('button', { class: 'btn ghost', onclick: async () => { await sb.auth.signOut({ scope: 'global' }); location.hash = ''; } }, 'Wyloguj ze wszystkich urządzeń')))));
 }
@@ -561,4 +587,4 @@ async function route() {
   finally { clearTimeout(t0); }
 }
 window.addEventListener('hashchange', route);
-(async () => { const t = Date.now(); await wczytajMnie(); const r = 1300 - (Date.now() - t); if (r > 0) await new Promise(f => setTimeout(f, r)); route(); })();
+(async () => { await wczytajMnie(); const t = performance.now(); await route(); if (me) { pomiar.widok = Math.round(performance.now() - t); zapiszPomiar(); } })();
