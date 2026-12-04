@@ -255,14 +255,14 @@ function uklad(aktywny, ...tresc) {
     link('#/', 'Strona główna', 'glowna'),
     link('#/traderzy', 'Profile', 'traderzy'),
     me.profile?.admin ? link('#/admin', 'Admin', 'admin') : null);
-  const wykres = h('a', { class: 'btn ghost wykres', href: 'https://www.tradingview.com/chart/?symbol=SKILLING%3AUS100', target: '_blank', rel: 'noopener noreferrer', title: 'Otwiera wykres US100 (Skilling) na TradingView w nowej karcie' },
+  const wykres = h('a', { class: 'btn ghost wykres' + (aktywny === 'wykres' ? ' on' : ''), href: '#/wykres', title: 'Wykres US100 (Skilling) na żywo' },
     svgIkona('M3 17l6-6 4 4 8-8M15 7h6v6'), 'Wykres NQ · Skilling');
   const top = h('div', { class: 'top' }, h('a', { class: 'logo', href: '#/' }, 'Dziennik ', h('b', null, 'tradera')), nav, wykres, h('div', { class: 'sp' }),
     me.profile?.zatwierdzony ? h('button', { class: 'btn', onclick: () => formularz() }, '+ Dodaj trade') : null,
     menuKonta(aktywny === 'moj' || aktywny === 'ustawienia'));
   const banner = me.profile && !me.profile.zatwierdzony
     ? h('div', { class: 'banner' }, 'Twoje konto czeka na zatwierdzenie przez administratora. Do tego czasu nie widzisz innych i nie możesz dodawać trade’ów.') : null;
-  return h('div', null, top, h('div', { class: 'wrap' }, banner, ...tresc));
+  return h('div', null, top, h('div', { class: 'wrap' + (aktywny === 'wykres' ? ' pelny' : '') }, banner, ...tresc));
 }
 
 // ---------- statystyki ----------
@@ -395,6 +395,20 @@ function panelCzatu() {
   panel.zamknijKanal = () => sb.removeChannel(kanal);
   if (otwarty) przelacz(true);
   return panel;
+}
+
+// ---------- wykres NQ (widżet TradingView w ramce — bez obcych skryptów na naszej stronie) ----------
+const TV_SYMBOL = 'SKILLING:US100';
+function widokWykresu() {
+  const q = new URLSearchParams({ frameElementId: 'tv', symbol: TV_SYMBOL, interval: '5', theme: 'dark', style: '1', timezone: 'Europe/Warsaw', locale: 'pl',
+    symboledit: '1', saveimage: '0', withdateranges: '1', hidesidetoolbar: '0', toolbarbg: '131822' });
+  const ramka = h('iframe', { class: 'tvramka', src: 'https://s.tradingview.com/widgetembed/?' + q.toString(), title: 'Wykres US100 (Skilling) — TradingView',
+    allowfullscreen: true, loading: 'eager', sandbox: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms' });
+  $('#app').replaceChildren(uklad('wykres',
+    h('div', { class: 'tvpasek' }, h('h1', null, 'Wykres NQ'), h('span', { class: 'mu' }, 'US100 · Skilling · dane z TradingView'),
+      h('div', { class: 'sp' }),
+      h('a', { class: 'btn ghost sm', href: 'https://www.tradingview.com/chart/?symbol=' + encodeURIComponent(TV_SYMBOL), target: '_blank', rel: 'noopener noreferrer' }, 'Otwórz w TradingView ↗')),
+    h('div', { class: 'tvbox' }, ramka)));
 }
 
 // ---------- strona główna ----------
@@ -816,6 +830,7 @@ async function route() {
     else if (a === 'traderzy') await widokTraderow();
     else if (a === 'ustawienia') widokUstawien();
     else if (a === 'admin') await widokAdmina();
+    else if (a === 'wykres') widokWykresu();
     else if (!a) await widokGlownej();
     else { location.replace('#/'); }
   } catch (e) { toast(polskiBlad(e)); }
