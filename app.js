@@ -99,13 +99,38 @@ try { const now = Date.now() / 1000; for (const [k, v] of Object.entries(JSON.pa
 const swiezy = p => { const v = p && URLS.get(p); return v && v.exp - Date.now() / 1000 > URL_ZAPAS ? v : null; };
 function zapiszUrls() { try { const o = {}; for (const [k, v] of URLS) if (swiezy(k)) o[k] = v; localStorage.setItem(URL_KEY, JSON.stringify(o)); } catch (_) {} }
 function wyczyscUrls() { URLS.clear(); BRAK.clear(); try { localStorage.removeItem(URL_KEY); } catch (_) {} }
-async function podpisz(paths) {
-  const need = [...new Set(paths.filter(p => p && !swiezy(p) && !BRAK.has(p)))];
+async function podpisz(paths, kubel = 'zrzuty') {
+  const klucz = p => kubel === 'zrzuty' ? p : kubel + ':' + p;
+  const need = [...new Set(paths.filter(p => p && !swiezy(klucz(p)) && !BRAK.has(klucz(p))))];
   if (!need.length) return;
   const exp = Math.floor(Date.now() / 1000) + URL_WAZNOSC;
-  const { data } = await sb.storage.from('zrzuty').createSignedUrls(need, URL_WAZNOSC);
-  for (const x of data || []) { if (x.signedUrl && !x.error) URLS.set(x.path, { u: x.signedUrl, exp }); else if (x.path) BRAK.add(x.path); }
+  const { data } = await sb.storage.from(kubel).createSignedUrls(need, URL_WAZNOSC);
+  for (const x of data || []) { if (x.signedUrl && !x.error) URLS.set(klucz(x.path), { u: x.signedUrl, exp }); else if (x.path) BRAK.add(klucz(x.path)); }
   zapiszUrls();
+}
+// zdjęcia profilowe i bannery (kubełek „profilowe”)
+const adresyProf = paths => podpisz(paths.filter(Boolean), 'profilowe');
+const adres = p => (p && swiezy('profilowe:' + p)?.u) || null;
+function awatar(p, cls) {
+  const u = adres(p?.avatar);
+  return h('div', { class: 'avatar' + (cls ? ' ' + cls : '') }, u ? h('img', { src: u, alt: '' }) : (p?.nick || '?').slice(0, 1).toUpperCase());
+}
+function svgIkona(d, vb = '0 0 24 24') {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', vb); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2'); svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
+  const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); svg.append(p); return svg;
+}
+// przycięcie obrazka „cover” do W×H (bez powiększania małych zdjęć), WebP albo JPEG
+async function przytnij(file, W, H) {
+  const bmp = await createImageBitmap(file);
+  const s = Math.max(W / bmp.width, H / bmp.height), sw = W / s, sh = H / s;
+  const k = Math.max(1, s), ow = Math.round(W / k), oh = Math.round(H / k);
+  const c = document.createElement('canvas'); c.width = ow; c.height = oh;
+  c.getContext('2d').drawImage(bmp, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh, 0, 0, ow, oh);
+  let b = await new Promise(r => c.toBlob(r, 'image/webp', 0.86));
+  if (!b || b.type !== 'image/webp') b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.86));
+  return b;
 }
 async function adresy(paths, mini) {
   const P = paths.filter(Boolean);
@@ -143,9 +168,10 @@ async function wczytajMnie() {
   t = performance.now();
   const { data: profile } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
   pomiar.profil = Math.round(performance.now() - t);
+  try { await adresyProf([profile?.avatar, profile?.banner]); } catch (_) {}
   me = { user: session.user, profile };
 }
-sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { me = null; wyczyscUrls(); route(); } });
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { me = null; usunCzat(); wyczyscUrls(); route(); } });
 
 // ---------- ekran logowania / rejestracji ----------
 function ekranLogowania() {
@@ -209,7 +235,7 @@ function menuKonta(aktywne) {
   const zamknijMenu = () => { box.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); };
   const btn = h('button', { class: 'btn ghost sm umbtn' + (aktywne ? ' on' : ''), 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Konto',
     onclick: e => { e.stopPropagation(); const o = !box.classList.contains('open'); box.classList.toggle('open', o); btn.setAttribute('aria-expanded', String(o)); } },
-    h('span', { class: 'avatar' }, (nick || '?').slice(0, 1).toUpperCase()), h('span', null, nick), h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
+    awatar(me.profile), h('span', null, nick), h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
   const lista = h('div', { class: 'umenu', role: 'menu', onclick: zamknijMenu },
     h('div', { class: 'umhead' }, h('div', { class: 'mu' }, 'Zalogowany jako'), h('b', null, nick)),
     h('a', { href: '#/profil/' + me.user.id, role: 'menuitem' }, 'Mój profil'),
@@ -229,7 +255,9 @@ function uklad(aktywny, ...tresc) {
     link('#/', 'Strona główna', 'glowna'),
     link('#/traderzy', 'Profile', 'traderzy'),
     me.profile?.admin ? link('#/admin', 'Admin', 'admin') : null);
-  const top = h('div', { class: 'top' }, h('a', { class: 'logo', href: '#/' }, 'Dziennik ', h('b', null, 'tradera')), nav, h('div', { class: 'sp' }),
+  const wykres = h('a', { class: 'btn ghost wykres', href: 'https://www.tradingview.com/chart/?symbol=SKILLING%3AUS100', target: '_blank', rel: 'noopener noreferrer', title: 'Otwiera wykres US100 (Skilling) na TradingView w nowej karcie' },
+    svgIkona('M3 17l6-6 4 4 8-8M15 7h6v6'), 'Wykres NQ · Skilling');
+  const top = h('div', { class: 'top' }, h('a', { class: 'logo', href: '#/' }, 'Dziennik ', h('b', null, 'tradera')), nav, wykres, h('div', { class: 'sp' }),
     me.profile?.zatwierdzony ? h('button', { class: 'btn', onclick: () => formularz() }, '+ Dodaj trade') : null,
     menuKonta(aktywny === 'moj' || aktywny === 'ustawienia'));
   const banner = me.profile && !me.profile.zatwierdzony
@@ -265,36 +293,53 @@ function godzinaCzat(iso) {
   const d = new Date(iso), g = d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
   return d.toDateString() === new Date().toDateString() ? g : d.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit' }) + ' ' + g;
 }
-function panelCzatu(nickiP) {
+let czatEl = null;
+function zapewnijCzat() { if (czatEl || !me?.profile?.zatwierdzony) return; czatEl = panelCzatu(); document.body.append(czatEl); }
+function usunCzat() { if (!czatEl) return; try { czatEl.zamknijKanal(); } catch (_) {} czatEl.remove(); czatEl = null; }
+const CZAT_KEY = 'dziennik-tradera-czat-otwarty';
+function panelCzatu() {
   const NA_RAZ = 50, wiad = new Map();
-  let najstarsza = null, nicki = new Map(), pierwszeLaczenie = true;
-  const status = h('span', { class: 'czstatus' }, 'łączenie…');
+  let najstarsza = null, nicki = new Map(), pierwszeLaczenie = true, nowe = 0, otwarty = false;
+  try { otwarty = localStorage.getItem(CZAT_KEY) === '1'; } catch (_) {}
+  const kropka = h('span', { class: 'czkropka', title: 'łączenie…' });
+  const znaczek = h('span', { class: 'czbadge', hidden: true });
+  const glowka = h('button', { class: 'czhead', 'aria-expanded': 'false', onclick: () => przelacz() },
+    svgIkona('M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z'), h('b', null, 'Czat na żywo'), znaczek, kropka, h('span', { class: 'czchev', 'aria-hidden': 'true' }, '▴'));
   const starsze = h('button', { class: 'btn ghost sm czstarsze', hidden: true, onclick: () => wczytaj(true) }, 'Pokaż starsze');
   const lista = h('div', { class: 'czlista' }, starsze);
   const pusto = h('div', { class: 'mu czpusto', hidden: true }, 'Brak wiadomości — napisz pierwszą.');
   const licznik = h('span', { class: 'mu czlicz' }, '0/500');
   const pole = h('textarea', { rows: '2', maxlength: '500', placeholder: 'Napisz wiadomość… (Enter — wyślij, Shift+Enter — nowa linia)' });
   const btn = h('button', { class: 'btn sm', onclick: () => wyslij() }, 'Wyślij');
+  const panel = h('aside', { class: 'czat', 'aria-label': 'Czat na żywo' }, glowka,
+    h('div', { class: 'czbody' }, lista, pusto, h('div', { class: 'czform' }, pole, h('div', { class: 'czdol' }, licznik, btn))));
+  function przelacz(stan = !otwarty) {
+    otwarty = stan;
+    panel.classList.toggle('open', otwarty); glowka.setAttribute('aria-expanded', String(otwarty));
+    try { localStorage.setItem(CZAT_KEY, otwarty ? '1' : '0'); } catch (_) {}
+    if (otwarty) { nowe = 0; znaczek.hidden = true; lista.scrollTop = lista.scrollHeight; setTimeout(() => { lista.scrollTop = lista.scrollHeight; pole.focus({ preventScroll: true }); }, 280); }
+  }
   const nick = async id => {
-    if (!nicki.has(id)) { const { data } = await sb.from('profiles').select('id,nick').eq('id', id).maybeSingle(); nicki.set(id, data || { id, nick: '?' }); }
+    if (!nicki.has(id)) { const { data } = await sb.from('profiles').select('id,nick,avatar').eq('id', id).maybeSingle(); if (data) await adresyProf([data.avatar]); nicki.set(id, data || { id, nick: '?' }); }
     return nicki.get(id);
   };
-  const blisko = () => lista.scrollHeight - lista.scrollTop - lista.clientHeight < 80;
+  const blisko = () => !otwarty || lista.scrollHeight - lista.scrollTop - lista.clientHeight < 80;
   const odswiezPusto = () => { pusto.hidden = wiad.size > 0; };
   function wiersz(m, p) {
     const moj = m.user_id === me.user.id;
     return h('div', { class: 'czmsg' + (moj ? ' moj' : '') },
-      h('div', { class: 'czmeta' }, h('a', { href: '#/profil/' + m.user_id }, p.nick), h('span', { class: 'mu' }, godzinaCzat(m.created_at)),
+      h('div', { class: 'czmeta' }, awatar(p, 'mini'), h('a', { href: '#/profil/' + m.user_id }, p.nick), h('span', { class: 'mu' }, godzinaCzat(m.created_at)),
         (moj || me.profile?.admin) ? h('button', { class: 'czdel', title: 'Usuń wiadomość', 'aria-label': 'Usuń wiadomość', onclick: () => usunWiad(m.id) }, '×') : null),
       h('div', { class: 'cztxt' }, m.tresc));
   }
-  async function dodaj(m, naKoniec = true) {
+  async function dodaj(m, naKoniec = true, naZywo = false) {
     if (wiad.has(m.id)) return;
     const p = await nick(m.user_id);
     if (wiad.has(m.id)) return;
     const el = wiersz(m, p); wiad.set(m.id, el);
     if (naKoniec) { const dol = blisko() || m.user_id === me.user.id; lista.append(el); if (dol) lista.scrollTop = lista.scrollHeight; }
     else starsze.after(el);
+    if (naZywo && !otwarty && m.user_id !== me.user.id) { nowe++; znaczek.textContent = nowe > 99 ? '99+' : String(nowe); znaczek.hidden = false; }
     odswiezPusto();
   }
   function zdejmij(id) { const el = wiad.get(id); if (el) { el.remove(); wiad.delete(id); } odswiezPusto(); }
@@ -311,10 +356,8 @@ function panelCzatu(nickiP) {
       lista.scrollTop += lista.scrollHeight - h0;
       starsze.hidden = L.length < NA_RAZ;
     } else {
-      const doDolu = blisko() || !wiad.size;
       for (const m of L.slice().reverse()) await dodaj(m, true);
-      if (doDolu) lista.scrollTop = lista.scrollHeight;
-      if (pierwszeLaczenie) starsze.hidden = L.length < NA_RAZ;
+      if (pierwszeLaczenie) { starsze.hidden = L.length < NA_RAZ; lista.scrollTop = lista.scrollHeight; }
     }
     odswiezPusto();
   }
@@ -335,21 +378,23 @@ function panelCzatu(nickiP) {
   }
   pole.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); wyslij(); } });
   pole.addEventListener('input', () => { licznik.textContent = pole.value.length + '/500'; });
-  nickiP.then(async m => { nicki = new Map(m); await wczytaj(false); pierwszeLaczenie = false; });
+  (async () => {
+    const { data } = await sb.from('profiles').select('id,nick,avatar');
+    await adresyProf((data || []).map(p => p.avatar));
+    for (const p of data || []) nicki.set(p.id, p);
+    await wczytaj(false); pierwszeLaczenie = false;
+  })();
   const kanal = sb.channel('czat-' + crypto.randomUUID())
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'czat' }, p => { if (p.new?.id) dodaj(p.new); })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'czat' }, p => { if (p.new?.id) dodaj(p.new, true, true); })
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'czat' }, p => { if (p.old?.id) zdejmij(p.old.id); })
-    .subscribe(s => {
-      const ok = s === 'SUBSCRIBED';
-      status.textContent = ok ? 'na żywo' : (s === 'CLOSED' ? 'rozłączono' : 'łączenie…');
-      status.classList.toggle('ok', ok);
+    .subscribe(st => {
+      const ok = st === 'SUBSCRIBED';
+      kropka.classList.toggle('ok', ok); kropka.title = ok ? 'na żywo' : (st === 'CLOSED' ? 'rozłączono' : 'łączenie…');
       if (ok && !pierwszeLaczenie) wczytaj(false);   // po ponownym połączeniu dociągnij to, co przyszło w przerwie
     });
-  sprzataj.push(() => sb.removeChannel(kanal));
-  return h('aside', { class: 'czat', 'aria-label': 'Czat na żywo' },
-    h('div', { class: 'czhead' }, h('b', null, 'Czat na żywo'), status),
-    lista, pusto,
-    h('div', { class: 'czform' }, pole, h('div', { class: 'czdol' }, licznik, btn)));
+  panel.zamknijKanal = () => sb.removeChannel(kanal);
+  if (otwarty) przelacz(true);
+  return panel;
 }
 
 // ---------- strona główna ----------
@@ -366,7 +411,7 @@ async function widokGlownej() {
   if (!me.profile?.zatwierdzony) { app.replaceChildren(uklad('glowna', h('h1', null, 'Najnowsze trade’y'), h('div', { class: 'empty' }, 'Trade’y innych zobaczysz po zatwierdzeniu konta.'))); return; }
   const NA_STRONE = 30;
   let od = 0;
-  const nickiP = sb.from('profiles').select('id,nick').then(r => new Map((r.data || []).map(p => [p.id, p])));
+  const nickiP = sb.from('profiles').select('id,nick,avatar').then(async r => { const L = r.data || []; await adresyProf(L.map(p => p.avatar)); return new Map(L.map(p => [p.id, p])); });
   const lista = h('div', { class: 'grid' });
   const wiecej = h('button', { class: 'btn ghost', onclick: () => dociagnij() }, 'Pokaż starsze');
   const stopka = h('div', { class: 'more' }, wiecej);
@@ -382,17 +427,16 @@ async function widokGlownej() {
     wiecej.disabled = false; wiecej.textContent = 'Pokaż starsze';
     stopka.hidden = L.length < NA_STRONE;
   }
-  app.replaceChildren(uklad('glowna', h('div', { class: 'glowna' },
-    h('div', { class: 'feed' }, h('h1', null, 'Najnowsze trade’y'), h('div', { class: 'mu podtytul' }, 'Ostatnio dodane przez wszystkich — kliknij kartę, żeby zobaczyć szczegóły, albo nick, żeby wejść na profil.'), lista, stopka),
-    panelCzatu(nickiP))));
+  app.replaceChildren(uklad('glowna', h('h1', null, 'Najnowsze trade’y'), h('div', { class: 'mu podtytul' }, 'Ostatnio dodane przez wszystkich — kliknij kartę, żeby zobaczyć szczegóły, albo nick, żeby wejść na profil.'), lista, stopka));
   await dociagnij();
 }
 
 // ---------- profil ----------
 async function widokProfilu(uid) {
   const app = $('#app');
-  const { data: p } = await sb.from('profiles').select('id,nick,opis,publiczny,zatwierdzony,created_at').eq('id', uid).maybeSingle();
+  const { data: p } = await sb.from('profiles').select('id,nick,opis,publiczny,zatwierdzony,created_at,avatar,banner').eq('id', uid).maybeSingle();
   if (!p) { app.replaceChildren(uklad('', h('div', { class: 'empty' }, 'Nie ma takiego profilu albo nie masz do niego dostępu.'))); return; }
+  await adresyProf([p.avatar, p.banner]);
   const mine = uid === me.user.id;
   const { data: trades, error } = await sb.from('trades').select('id,user_id,symbol,typ,wynik,rr,zysk,open_utc,setup,notatka,zrzut1,zrzut2').eq('user_id', uid).order('open_utc', { ascending: false }).limit(1000);
   if (error) { toast(polskiBlad(error)); }
@@ -409,13 +453,18 @@ async function widokProfilu(uid) {
     gridBox.replaceChildren(h('div', { class: 'grid' }, L.map(t => kartaTrade(t, url, p, mine))));
   }
   for (const f of [fK, fW, fS]) f.addEventListener('change', rysuj);
-  const ini = (p.nick || '?').slice(0, 1).toUpperCase();
+  const ban = adres(p.banner);
+  const adminWyglad = (!mine && me.profile?.admin && (p.avatar || p.banner)) ? h('div', { class: 'acts lewo' },
+    p.avatar ? h('button', { class: 'btn ghost sm', onclick: () => adminUsunWyglad(p, 'avatar') }, 'Usuń zdjęcie profilowe (admin)') : null,
+    p.banner ? h('button', { class: 'btn ghost sm', onclick: () => adminUsunWyglad(p, 'banner') }, 'Usuń banner (admin)') : null) : null;
   app.replaceChildren(uklad(mine ? 'moj' : 'traderzy',
-    h('div', { class: 'phead' }, h('div', { class: 'avatar' }, ini),
-      h('div', null, h('h1', null, p.nick, !p.publiczny ? h('span', { class: 'tag' }, 'prywatny') : null),
-        h('div', { class: 'mu' }, p.opis || (mine ? 'Dodaj opis w Ustawieniach.' : '')),
-        h('div', { class: 'mu', style: null }, 'Od ' + new Date(p.created_at).toLocaleDateString('pl-PL')))),
-    statBox, h('div', { class: 'filters' }, fK, fW, fS), gridBox));
+    h('div', { class: 'phero' }, h('div', { class: 'pbanner' }, ban ? h('img', { src: ban, alt: '' }) : null),
+      h('div', { class: 'phead' }, awatar(p, 'duzy'),
+        h('div', { class: 'pinfo' }, h('h1', null, p.nick, !p.publiczny ? h('span', { class: 'tag' }, 'prywatny') : null),
+          h('div', { class: 'mu' }, p.opis || (mine ? 'Dodaj opis w Ustawieniach.' : '')),
+          h('div', { class: 'mu' }, 'Od ' + new Date(p.created_at).toLocaleDateString('pl-PL'))),
+        mine ? h('a', { class: 'btn ghost sm pedyt', href: '#/ustawienia' }, 'Zmień zdjęcie / banner') : null)),
+    adminWyglad, statBox, h('div', { class: 'filters' }, fK, fW, fS), gridBox));
   await rysuj();
 }
 function kartaTrade(t, url, p, mine, autor) {
@@ -423,7 +472,7 @@ function kartaTrade(t, url, p, mine, autor) {
   return h('div', { class: 'tc', onclick: () => szczegoly(t, p, mine) },
     h('div', { class: 'imgs' }, img(t.zrzut1), img(t.zrzut2)),
     h('div', { class: 'body' },
-      autor ? h('div', { class: 'autor' }, h('div', { class: 'avatar' }, (p.nick || '?').slice(0, 1).toUpperCase()),
+      autor ? h('div', { class: 'autor' }, awatar(p),
         h('a', { href: '#/profil/' + p.id, onclick: e => e.stopPropagation() }, p.nick), h('span', { class: 'mu' }, temu(t.created_at || t.open_utc))) : null,
       h('div', { class: 'row' }, h('span', { class: 'b ' + kier(t) }, kier(t).toUpperCase()), t.wynik ? h('span', { class: 'b ' + t.wynik }, t.wynik === 'ręczne' ? 'RĘCZNIE' : t.wynik) : null,
         h('span', { class: 'b ses' }, t.symbol || ''), h('span', { class: 'rr ' + cls(t.rr) }, fmtRR(t.rr))),
@@ -578,13 +627,14 @@ async function widokTraderow() {
   app.replaceChildren(uklad('traderzy', h('div', { class: 'mu' }, 'Ładowanie…')));
   if (!me.profile?.zatwierdzony) { app.replaceChildren(uklad('traderzy', h('div', { class: 'empty' }, 'Profile innych zobaczysz po zatwierdzeniu konta.'))); return; }
   const [{ data: profs }, { data: trades }] = await Promise.all([
-    sb.from('profiles').select('id,nick,opis,publiczny,zatwierdzony,admin').order('nick'),
+    sb.from('profiles').select('id,nick,opis,publiczny,zatwierdzony,admin,avatar').order('nick'),
     sb.from('trades').select('user_id,typ,wynik,rr,zysk').limit(10000)]);
+  await adresyProf((profs || []).map(p => p.avatar));
   const by = new Map(); for (const t of trades || []) { if (!by.has(t.user_id)) by.set(t.user_id, []); by.get(t.user_id).push(t); }
   const list = (profs || []).map(p => ({ p, s: statystyki(by.get(p.id) || []) })).sort((a, b) => (b.s.suma ?? -1e9) - (a.s.suma ?? -1e9));
   app.replaceChildren(uklad('traderzy', h('h1', null, 'Profile'),
     h('div', { class: 'ulist' }, list.map(({ p, s }) => h('div', { class: 'ucard', onclick: () => location.hash = '#/profil/' + p.id },
-      h('div', { class: 'avatar' }, p.nick.slice(0, 1).toUpperCase()),
+      awatar(p),
       h('div', null, h('div', { class: 'n' }, p.nick, p.id === me.user.id ? h('span', { class: 'tag' }, 'Ty') : null, p.admin ? h('span', { class: 'tag' }, 'admin') : null, !p.publiczny ? h('span', { class: 'tag' }, 'prywatny') : null, !p.zatwierdzony ? h('span', { class: 'tag warn' }, 'niezatwierdzony') : null),
         h('div', { class: 's' }, !p.publiczny && p.id !== me.user.id && !me.profile?.admin ? 'Profil prywatny' : `${s.n} trade’ów · ${s.wr == null ? '—' : fmt(s.wr, 0) + '%'} · `, !p.publiczny && p.id !== me.user.id && !me.profile?.admin ? null : h('b', { class: cls(s.suma) }, fmtRR(s.suma)))))))));
 }
@@ -600,6 +650,58 @@ function boxCzasy() {
       h('tr', null, ...['Kiedy', 'Sesja', 'Profil', 'Widok', 'Razem'].map(x => h('th', null, x))),
       L.map(x => h('tr', null, h('td', null, plDate(x.d)), h('td', null, s(x.sesja)), h('td', null, s(x.profil)), h('td', null, s(x.widok)), h('td', null, s(x.razem))))))
       : h('div', { class: 'mu' }, 'Brak pomiarów.'));
+}
+function boxWyglad() {
+  const p = me.profile || {};
+  const typy = 'image/png,image/jpeg,image/webp';
+  const plikA = h('input', { type: 'file', accept: typy, hidden: true, onchange: e => ustawObraz('avatar', e.target.files[0]) });
+  const plikB = h('input', { type: 'file', accept: typy, hidden: true, onchange: e => ustawObraz('banner', e.target.files[0]) });
+  const ban = adres(p.banner);
+  return h('div', { class: 'box' }, h('h3', null, 'Zdjęcie profilowe i banner'),
+    h('div', { class: 'phero maly' }, h('div', { class: 'pbanner' }, ban ? h('img', { src: ban, alt: '' }) : null),
+      h('div', { class: 'phead' }, awatar(p, 'duzy'), h('div', { class: 'pinfo' }, h('b', null, p.nick || '')))),
+    h('div', { class: 'acts lewo' },
+      h('button', { class: 'btn sm', onclick: () => plikA.click() }, 'Zmień zdjęcie'),
+      p.avatar ? h('button', { class: 'btn ghost sm', onclick: () => usunObraz('avatar') }, 'Usuń zdjęcie') : null,
+      h('button', { class: 'btn sm', onclick: () => plikB.click() }, 'Zmień banner'),
+      p.banner ? h('button', { class: 'btn ghost sm', onclick: () => usunObraz('banner') }, 'Usuń banner') : null),
+    h('div', { class: 'mu' }, 'Zdjęcie przycinam do kwadratu (środek), banner do proporcji 3:1 (np. 1500×500). JPG, PNG lub WebP.'),
+    plikA, plikB);
+}
+async function ustawObraz(co, file) {
+  if (!file) return;
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { toast('Wybierz obrazek JPG, PNG lub WebP.'); return; }
+  try {
+    toast('Wysyłanie…', 8000);
+    const blob = co === 'avatar' ? await przytnij(file, 320, 320) : await przytnij(file, 1500, 500);
+    const path = `${me.user.id}/${co}-${crypto.randomUUID()}.${blob.type === 'image/webp' ? 'webp' : 'jpg'}`;
+    const up = await sb.storage.from('profilowe').upload(path, blob, { contentType: blob.type, upsert: false, cacheControl: '604800' });
+    if (up.error) throw up.error;
+    const stary = me.profile?.[co];
+    const { error } = await sb.from('profiles').update({ [co]: path }).eq('id', me.user.id);
+    if (error) { await sb.storage.from('profilowe').remove([path]); throw error; }
+    if (stary) await sb.storage.from('profilowe').remove([stary]);
+    await wczytajMnie();
+    if (co === 'avatar') { usunCzat(); zapewnijCzat(); }
+    toast(co === 'avatar' ? 'Zmieniono zdjęcie profilowe.' : 'Zmieniono banner.'); route();
+  } catch (e) { toast(polskiBlad(e)); }
+}
+async function usunObraz(co) {
+  const stary = me.profile?.[co]; if (!stary) return;
+  const { error } = await sb.from('profiles').update({ [co]: null }).eq('id', me.user.id);
+  if (error) { toast(polskiBlad(error)); return; }
+  await sb.storage.from('profilowe').remove([stary]);
+  await wczytajMnie();
+  if (co === 'avatar') { usunCzat(); zapewnijCzat(); }
+  toast('Usunięto.'); route();
+}
+function adminUsunWyglad(p, co) {
+  potwierdz(co === 'avatar' ? 'Usunąć zdjęcie profilowe?' : 'Usunąć banner?', `Profil: ${p.nick}. Tego nie da się cofnąć.`, 'Usuń', async () => {
+    const { data: stary, error } = await sb.rpc('admin_usun_wyglad', { uid: p.id, co });
+    if (error) { toast(polskiBlad(error)); return; }
+    if (stary) await sb.storage.from('profilowe').remove([stary]);
+    toast('Usunięto.'); route();
+  });
 }
 function widokUstawien() {
   const p = me.profile || {};
@@ -625,6 +727,7 @@ function widokUstawien() {
     p1.value = p2.value = ''; toast('Hasło zmienione.');
   } }, 'Zmień hasło');
   $('#app').replaceChildren(uklad('ustawienia', h('h1', null, 'Ustawienia'),
+    boxWyglad(),
     h('div', { class: 'box' }, h('h3', null, 'Profil'),
       h('label', { class: 'f' }, h('span', null, 'Nick'), nick), h('label', { class: 'f' }, h('span', null, 'Krótki opis'), opis),
       h('label', { class: 'chk' }, pub, 'Profil publiczny — inni zatwierdzeni traderzy widzą moje trade’y'), e1, zap),
@@ -646,6 +749,8 @@ async function usunKonto(u) {
   let files = [], off = 0;
   while (true) { const { data } = await sb.storage.from('zrzuty').list(u.id, { limit: 100, offset: off }); if (!data || !data.length) break; files.push(...data.map(f => u.id + '/' + f.name)); if (data.length < 100) break; off += 100; }
   for (let i = 0; i < files.length; i += 100) await sb.storage.from('zrzuty').remove(files.slice(i, i + 100));
+  const pf = (await sb.storage.from('profilowe').list(u.id, { limit: 100 })).data || [];
+  if (pf.length) await sb.storage.from('profilowe').remove(pf.map(f => u.id + '/' + f.name));
   const r = await sb.rpc('admin_usun_konto', { uid: u.id });
   toast(r.error ? polskiBlad(r.error) : `Usunięto konto ${u.nick} (${files.length} zdjęć).`);
   route();
@@ -701,6 +806,7 @@ async function route() {
   while (sprzataj.length) { try { sprzataj.pop()(); } catch (_) {} }
   if (!me) { $('#app').replaceChildren(ekranLogowania()); return; }
   if (!me.profile) await wczytajMnie();
+  zapewnijCzat();
   const [, a, b] = (location.hash || '').split('/');
   const nr = (route.nr = (route.nr || 0) + 1);
   // przy przechodzeniu między zakładkami nie zasłaniamy strony — tylko cienki pasek u góry, jeśli trwa to dłużej

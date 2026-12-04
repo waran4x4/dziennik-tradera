@@ -58,7 +58,7 @@ body.wczyt::after{content:'';position:fixed;top:0;left:0;height:2px;width:35%;ba
 .umhead{padding:6px 10px 8px;font-size:13px;border-bottom:1px solid var(--bd);margin-bottom:6px}
 .umsep{height:1px;background:var(--bd);margin:6px 0}
 .umenu .umout{color:#ff9a95}
-.wrap{max-width:1180px;margin:0 auto;padding:20px 16px 60px}
+.wrap{max-width:1180px;margin:0 auto;padding:20px 16px 90px}
 .banner{background:#2b2410;border:1px solid #5d4a14;color:var(--ye);border-radius:var(--r);padding:14px 16px;margin-bottom:16px}
 .phead{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:16px}
 .phead h1{margin:0;font-size:26px}
@@ -135,12 +135,17 @@ a.logo{color:var(--tx)}a.logo:hover{opacity:.85}
 .autor .mu{font-weight:400;font-size:12px;margin-left:auto}
 .podtytul{margin:-6px 0 16px}
 .more{display:flex;justify-content:center;margin-top:18px}
-.glowna{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
-.czat{position:sticky;top:72px;height:calc(100vh - 92px);min-height:360px;display:flex;flex-direction:column;background:var(--pan);border:1px solid var(--bd);border-radius:12px;overflow:hidden}
-.czhead{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--bd)}
-.czstatus{font-size:12px;color:var(--mu);display:flex;align-items:center;gap:6px}
-.czstatus::before{content:'';width:8px;height:8px;border-radius:50%;background:#6b7487}
-.czstatus.ok::before{background:var(--gr)}
+.czat{position:fixed;right:20px;bottom:0;width:360px;z-index:45;background:var(--pan);border:1px solid var(--bd);border-bottom:0;border-radius:12px 12px 0 0;box-shadow:0 -8px 30px rgba(0,0,0,.45);display:flex;flex-direction:column}
+.czhead{display:flex;align-items:center;gap:9px;width:100%;padding:11px 14px;background:none;border:0;border-radius:12px 12px 0 0;color:var(--tx);cursor:pointer;text-align:left}
+.czhead:hover{background:var(--pan2)}
+.czhead svg{width:18px;height:18px;color:var(--ac);flex:none}
+.czbadge{background:var(--rd);color:#fff;border-radius:10px;font-size:11px;font-weight:700;padding:1px 7px}
+.czkropka{width:8px;height:8px;border-radius:50%;background:#6b7487;margin-left:auto;flex:none}
+.czkropka.ok{background:var(--gr)}
+.czchev{color:var(--mu);font-size:12px;transition:transform .2s}
+.czat.open .czchev{transform:rotate(180deg)}
+.czbody{height:0;overflow:hidden;display:flex;flex-direction:column;transition:height .25s ease}
+.czat.open .czbody{height:min(540px,calc(100vh - 110px));border-top:1px solid var(--bd)}
 .czlista{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 .czstarsze{align-self:center}
 .czmsg{background:var(--pan2);border:1px solid var(--bd);border-radius:10px;padding:7px 10px;max-width:92%;align-self:flex-start}
@@ -158,7 +163,26 @@ a.logo{color:var(--tx)}a.logo:hover{opacity:.85}
 .czform textarea{min-height:0;resize:none}
 .czdol{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
 .czlicz{font-size:12px}
-@media (max-width:980px){.glowna{grid-template-columns:1fr}.czat{position:static;height:460px;order:-1}}
+@media (max-width:640px){.czat{right:8px;left:8px;width:auto}.czat.open .czbody{height:72vh}}
+.czmeta .avatar.mini{width:20px;height:20px;font-size:10px}
+.avatar{overflow:hidden}
+.avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.avatar.duzy{width:104px;height:104px;font-size:40px;border:4px solid var(--bg)}
+.phero{margin-bottom:18px}
+.pbanner{height:200px;border-radius:14px;overflow:hidden;border:1px solid var(--bd);background:linear-gradient(120deg,#16233d 0%,#132b33 55%,#1d1a35 100%)}
+.pbanner img{width:100%;height:100%;object-fit:cover;display:block}
+.phero .phead{margin:-52px 0 0;padding:0 20px;align-items:flex-start;flex-wrap:nowrap}
+.phero .pinfo{padding-top:60px;min-width:0}
+.pedyt{margin:62px 0 0 auto;white-space:nowrap}
+.phero.maly .pbanner{height:110px}
+.phero.maly .phead{margin-top:-36px}
+.phero.maly .pinfo{padding-top:42px}
+.phero.maly .avatar.duzy{width:76px;height:76px;font-size:28px}
+.acts.lewo{justify-content:flex-start;margin:12px 0 10px}
+@media (max-width:640px){.pbanner{height:130px}.avatar.duzy{width:84px;height:84px;font-size:32px}.phero .phead{flex-wrap:wrap}}
+.top .wykres{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.top .wykres svg{width:16px;height:16px;color:var(--gr)}
+@media (max-width:1100px){.top .wykres{position:static;transform:none}}
 .adm{overflow-x:auto;margin-bottom:18px;background:var(--pan);border:1px solid var(--bd);border-radius:12px}
 .adm td{white-space:nowrap;vertical-align:middle}
 .akcje{display:flex;gap:6px;flex-wrap:wrap}
