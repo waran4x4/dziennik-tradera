@@ -191,6 +191,9 @@ a.logo{color:var(--tx)}a.logo:hover{opacity:.85}
 .tvbox{height:calc(100vh - 200px);min-height:420px;border:1px solid var(--bd);border-radius:12px;overflow:hidden;background:#131822}
 .tvramka{width:100%;height:100%;border:0;display:block}
 @media (max-width:640px){.tvbox{height:calc(100vh - 230px)}}
+.tvpasek .btn svg{width:15px;height:15px;margin-right:6px;vertical-align:-2px}
+.kroki{margin:10px 0 12px;padding-left:0;list-style:none;display:grid;gap:6px;font-size:14px}
+textarea.kod{height:300px;min-height:160px;margin-top:12px;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto;resize:vertical;color:#c9d3e3}
 .adm{overflow-x:auto;margin-bottom:18px;background:var(--pan);border:1px solid var(--bd);border-radius:12px}
 .adm td{white-space:nowrap;vertical-align:middle}
 .akcje{display:flex;gap:6px;flex-wrap:wrap}

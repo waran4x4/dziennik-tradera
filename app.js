@@ -407,8 +407,37 @@ function widokWykresu() {
   $('#app').replaceChildren(uklad('wykres',
     h('div', { class: 'tvpasek' }, h('h1', null, 'Wykres NQ'), h('span', { class: 'mu' }, 'US100 · Skilling · dane z TradingView'),
       h('div', { class: 'sp' }),
+      me.profile?.zatwierdzony ? h('button', { class: 'btn sm', onclick: () => oknoSkryptu() }, svgIkona('M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12'), 'Nasz skrypt') : null,
       h('a', { class: 'btn ghost sm', href: 'https://www.tradingview.com/chart/?symbol=' + encodeURIComponent(TV_SYMBOL), target: '_blank', rel: 'noopener noreferrer' }, 'Otwórz w TradingView ↗')),
     h('div', { class: 'tvbox' }, ramka)));
+}
+
+async function oknoSkryptu() {
+  const { data: s, error } = await sb.from('skrypty').select('nazwa,opis,wersja,kod,updated_at').eq('id', 'nq-zestaw').maybeSingle();
+  if (error || !s) { toast(error ? polskiBlad(error) : 'Skrypt nie jest jeszcze dostępny.'); return; }
+  const kod = h('textarea', { class: 'kod', readonly: true, spellcheck: 'false', wrap: 'off', 'aria-label': 'Kod skryptu Pine' }); kod.value = s.kod;
+  const kopiuj = h('button', { class: 'btn', onclick: async () => {
+    try { await navigator.clipboard.writeText(s.kod); kopiuj.textContent = 'Skopiowano ✓'; setTimeout(() => { kopiuj.textContent = 'Kopiuj kod'; }, 2500); }
+    catch (_) { kod.focus(); kod.select(); toast('Zaznaczyłem kod — naciśnij Ctrl+C.'); }
+  } }, 'Kopiuj kod');
+  const pobierz = h('button', { class: 'btn ghost', onclick: () => {
+    const u = URL.createObjectURL(new Blob([s.kod], { type: 'text/plain;charset=utf-8' }));
+    const a = h('a', { href: u, download: 'NQ_zestaw.pine' }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 2000);
+  } }, 'Pobierz plik .pine');
+  const krok = (n, ...t) => h('li', null, h('b', null, n + '. '), ...t);
+  okno(h('div', null,
+    h('h2', null, s.nazwa),
+    h('div', { class: 'mu' }, (s.wersja ? 'Wersja ' + s.wersja + ' · ' : '') + 'aktualizacja ' + plDate(s.updated_at)),
+    s.opis ? h('p', null, s.opis) : null,
+    h('ol', { class: 'kroki' },
+      krok(1, 'Kliknij „Kopiuj kod”.'),
+      krok(2, 'Otwórz TradingView (przycisk „Otwórz w TradingView ↗”) i na dole wykresu kliknij „Pine Editor”.'),
+      krok(3, 'Kliknij w edytor, zaznacz wszystko (Ctrl+A) i wklej (Ctrl+V).'),
+      krok(4, 'Kliknij „Zapisz” (dowolna nazwa), potem „Dodaj do wykresu”.'),
+      krok(5, 'Moduły włączasz i wyłączasz w Ustawieniach wskaźnika (ikona zębatki przy nazwie „NQ ALL”). Domyślnie jest tak, jak ma Jakub.')),
+    h('div', { class: 'banner' }, 'Działa na darmowym koncie TradingView. Skrypt jest tylko dla naszej ekipy — nie publikuj go na TradingView (przycisk „Publish”) i nie wrzucaj nigdzie publicznie.'),
+    kod,
+    h('div', { class: 'acts' }, pobierz, kopiuj)));
 }
 
 // ---------- strona główna ----------
