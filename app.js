@@ -529,8 +529,8 @@ async function widokGlownej() {
       .order('created_at', { ascending: false }).range(od, od + NA_STRONE - 1)]);
     if (error) { toast(polskiBlad(error)); }
     const L = tr || []; od += L.length;
-    const url = await adresy(L.flatMap(t => [t.zrzut1, t.zrzut2]), true);
-    for (const t of L) lista.append(kartaTrade(t, url, nicki.get(t.user_id) || { id: t.user_id, nick: '?' }, t.user_id === me.user.id, true));
+    const [url, ileKom] = await Promise.all([adresy(L.flatMap(t => [t.zrzut1, t.zrzut2]), true), liczKomentarze(L.map(t => t.id))]);
+    for (const t of L) lista.append(kartaTrade(t, url, nicki.get(t.user_id) || { id: t.user_id, nick: '?' }, t.user_id === me.user.id, true, ileKom.get(t.id) || 0));
     if (!od) lista.replaceWith(h('div', { class: 'empty' }, 'Nikt jeszcze nie dodał trade’a. Bądź pierwszy — kliknij „+ Dodaj trade”.'));
     wiecej.disabled = false; wiecej.textContent = 'Pokaż starsze';
     stopka.hidden = L.length < NA_STRONE;
@@ -549,6 +549,7 @@ async function widokProfilu(uid) {
   const { data: trades, error } = await sb.from('trades').select('id,user_id,symbol,typ,wynik,rr,zysk,open_utc,setup,notatka,zrzut1,zrzut2').eq('user_id', uid).order('open_utc', { ascending: false }).limit(1000);
   if (error) { toast(polskiBlad(error)); }
   const list = trades || [];
+  const ileKomP = liczKomentarze(list.map(t => t.id));
   const fK = h('select', null, h('option', { value: '' }, 'Kierunek: wszystkie'), h('option', { value: 'buy' }, 'Long'), h('option', { value: 'sell' }, 'Short'));
   const fW = h('select', null, h('option', { value: '' }, 'Wynik: wszystkie'), ...WYNIKI.map(([v, t]) => h('option', { value: v }, t)));
   const fS = h('select', null, h('option', { value: '' }, 'Sesja: wszystkie'), ...SESJE.map(s => h('option', { value: s }, s)));
@@ -557,8 +558,8 @@ async function widokProfilu(uid) {
     const L = list.filter(t => (!fK.value || t.typ === fK.value) && (!fW.value || t.wynik === fW.value) && (!fS.value || sesja(t.open_utc) === fS.value));
     statBox.replaceChildren(kartyStat(L));
     if (!L.length) { gridBox.replaceChildren(h('div', { class: 'empty' }, mine ? (me.profile.zatwierdzony ? 'Nie masz jeszcze trade’ów — kliknij „+ Dodaj trade”.' : 'Brak trade’ów.') : 'Brak trade’ów do pokazania.')); return; }
-    const url = await adresy(L.flatMap(t => [t.zrzut1, t.zrzut2]), true);
-    gridBox.replaceChildren(h('div', { class: 'grid' }, L.map(t => kartaTrade(t, url, p, mine))));
+    const [url, ileKom] = await Promise.all([adresy(L.flatMap(t => [t.zrzut1, t.zrzut2]), true), ileKomP]);
+    gridBox.replaceChildren(h('div', { class: 'grid' }, L.map(t => kartaTrade(t, url, p, mine, false, ileKom.get(t.id) || 0))));
   }
   for (const f of [fK, fW, fS]) f.addEventListener('change', rysuj);
   const ban = adres(p.banner);
@@ -575,22 +576,26 @@ async function widokProfilu(uid) {
     adminWyglad, statBox, h('div', { class: 'filters' }, fK, fW, fS), gridBox));
   await rysuj();
 }
-function kartaTrade(t, url, p, mine, autor) {
+function kartaTrade(t, url, p, mine, autor, ileKom = 0) {
   const img = path => { const u = path && url(path); return h('div', null, u ? h('img', { src: u, alt: '', loading: 'lazy' }) : 'brak zdjęcia'); };
-  return h('div', { class: 'tc', onclick: () => szczegoly(t, p, mine) },
+  const kb = h('span', { class: 'kombadge' });
+  const ustawKom = n => { kb.replaceChildren(svgIkona(IKONA_KOM), String(n)); kb.hidden = !n; kb.title = n + ' ' + odmianaKom(n); };
+  ustawKom(ileKom);
+  return h('div', { class: 'tc', onclick: () => szczegoly(t, p, mine, ustawKom) },
     h('div', { class: 'imgs' }, img(t.zrzut1), img(t.zrzut2)),
     h('div', { class: 'body' },
       autor ? h('div', { class: 'autor' }, awatar(p),
         h('a', { href: '#/profil/' + p.id, onclick: e => e.stopPropagation() }, p.nick), h('span', { class: 'mu' }, temu(t.created_at || t.open_utc))) : null,
       h('div', { class: 'row' }, h('span', { class: 'b ' + kier(t) }, kier(t).toUpperCase()), t.wynik ? h('span', { class: 'b ' + t.wynik }, t.wynik === 'ręczne' ? 'RĘCZNIE' : t.wynik) : null,
         h('span', { class: 'b ses' }, t.symbol || ''), h('span', { class: 'rr ' + cls(t.rr) }, fmtRR(t.rr))),
-      h('div', { class: 'mu', style: null }, plDate(t.open_utc) + ' · ' + sesja(t.open_utc)),
+      h('div', { class: 'mu tcdol' }, h('span', null, plDate(t.open_utc) + ' · ' + sesja(t.open_utc)), kb),
       t.notatka ? h('div', { class: 'opis' }, t.notatka) : null));
 }
-async function szczegoly(t, p, mine) {
+async function szczegoly(t, p, mine, poZmianieKom) {
   const url = await adresy([t.zrzut1, t.zrzut2]);
   const fig = (path, cap) => h('figure', null, h('figcaption', null, cap), path && url(path) ? h('img', { src: url(path), alt: cap, onclick: () => lightbox(url(path)) }) : h('div', { class: 'empty' }, 'brak'));
   const f = (l, v, c) => h('div', null, h('span', null, l), h('b', { class: c || '' }, v));
+  const kom = sekcjaKomentarzy(t, poZmianieKom);
   okno(h('div', null,
     h('h2', null, `${kier(t).toUpperCase()} ${t.symbol || ''} — ${t.wynik === 'ręczne' ? 'ręcznie' : (t.wynik || '')}`),
     h('div', { class: 'mu' }, `${p.nick} · ${plDate(t.open_utc)} · sesja ${sesja(t.open_utc)}`),
@@ -600,7 +605,11 @@ async function szczegoly(t, p, mine) {
     (mine || me.profile?.admin) ? h('div', { class: 'acts' },
       !mine ? h('span', { class: 'mu' }, 'Uprawnienia administratora') : null,
       h('button', { class: 'btn danger', onclick: () => usun(t) }, 'Usuń'),
-      h('button', { class: 'btn', onclick: () => { zamknij(); formularz(t); } }, 'Edytuj')) : null));
+      h('button', { class: 'btn', onclick: () => { zamknij(); formularz(t); } }, 'Edytuj')) : null,
+    kom));
+  // kanał „na żywo” komentarzy zamykany razem z oknem
+  const zamknijOkno = modalClose;
+  modalClose = () => { kom.zamknijKanal(); zamknijOkno(); };
 }
 async function usun(t) {
   const btns = h('div', { class: 'acts' },
@@ -613,6 +622,167 @@ async function usun(t) {
       zamknij(); toast('Usunięto trade.'); route();
     } }, 'Usuń na zawsze'));
   okno(h('div', null, h('h2', null, 'Usunąć ten trade?'), h('div', { class: 'mu' }, 'Trade i jego zdjęcia zostaną skasowane — tego nie da się cofnąć.'), btns));
+}
+
+// ---------- komentarze pod trade'ami ----------
+const KOM_MAX = 1000;
+const IKONA_KOM = 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z';
+const odmianaKom = n => n === 1 ? 'komentarz' : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)) ? 'komentarze' : 'komentarzy';
+const ZN_NICK = 'A-Za-z0-9_.ąćęłńóśźżĄĆĘŁŃÓŚŹŻ-';
+// liczba komentarzy dla listy trade'ów (porcjami po 100, żeby adres zapytania nie był za długi)
+async function liczKomentarze(ids) {
+  const wynik = new Map();
+  if (!ids.length || !(me.profile?.zatwierdzony || me.profile?.admin)) return wynik;
+  const porcje = []; for (let i = 0; i < ids.length; i += 100) porcje.push(ids.slice(i, i + 100));
+  const odp = await Promise.all(porcje.map(c => sb.from('komentarze').select('trade_id').in('trade_id', c).limit(5000)));
+  for (const r of odp) for (const k of r.data || []) wynik.set(k.trade_id, (wynik.get(k.trade_id) || 0) + 1);
+  return wynik;
+}
+// tekst z linkami @nick (tylko istniejące nicki); { tresc: węzły, mnie: czy oznaczono mnie }
+function tekstZOznaczeniami(t, nicki) {
+  const re = new RegExp('(^|[^A-Za-z0-9_])@([' + ZN_NICK + ']{1,24})', 'g');
+  const mapa = new Map(); for (const p of nicki.values()) if (p?.nick) mapa.set(p.nick.toLowerCase(), p);
+  const out = []; let ost = 0, mnie = false, x;
+  while ((x = re.exec(t))) {
+    let n = x[2];
+    while (n && !mapa.has(n.toLowerCase()) && /[.-]$/.test(n)) n = n.slice(0, -1);
+    const p = n && mapa.get(n.toLowerCase());
+    if (!p) continue;
+    const at = x.index + x[1].length;
+    if (at > ost) out.push(t.slice(ost, at));
+    const ja = p.id === me.user.id; if (ja) mnie = true;
+    out.push(h('a', { class: 'czwzm' + (ja ? ' ja' : ''), href: '#/profil/' + p.id, onclick: () => zamknij() }, '@' + p.nick));
+    ost = at + 1 + n.length; re.lastIndex = ost;
+  }
+  if (ost < t.length) out.push(t.slice(ost));
+  return { tresc: out, mnie };
+}
+// podpowiedzi @nick pod polem tekstowym (strzałki / Enter / Tab / klik, Esc zamyka)
+function podpowiedziNickow(pole, nicki, maks, poWstawieniu) {
+  const reWpis = new RegExp('(^|[^A-Za-z0-9_])@([' + ZN_NICK + ']{0,24})$');
+  const el = h('div', { class: 'czpodp', hidden: true, role: 'listbox', 'aria-label': 'Oznacz osobę' });
+  let L = [], i = 0, od = -1;
+  const zamknijP = () => { el.hidden = true; L = []; i = 0; };
+  const rysuj = () => {
+    el.replaceChildren(...L.map((p, k) => h('button', { type: 'button', class: 'czpodp-el' + (k === i ? ' on' : ''), role: 'option', 'aria-selected': String(k === i),
+      onmousedown: e => { e.preventDefault(); wstaw(p); } }, awatar(p, 'mini'), h('span', null, '@' + p.nick))));
+    el.hidden = false;
+  };
+  function aktualizuj() {
+    const poz = pole.selectionStart;
+    if (poz !== pole.selectionEnd) return zamknijP();
+    const x = pole.value.slice(0, poz).match(reWpis);
+    if (!x) return zamknijP();
+    const q = x[2].toLowerCase();
+    L = [...nicki.values()].filter(p => p?.nick && p.id !== me.user.id && p.nick !== '?' && p.nick.toLowerCase().startsWith(q))
+      .sort((a, b) => a.nick.localeCompare(b.nick, 'pl')).slice(0, 6);
+    if (!L.length) return zamknijP();
+    od = poz - x[2].length - 1; i = Math.min(i, L.length - 1);
+    rysuj();
+  }
+  function wstaw(p) {
+    const poz = pole.selectionStart, v = pole.value;
+    pole.value = (v.slice(0, od) + '@' + p.nick + ' ' + v.slice(poz)).slice(0, maks);
+    const k = Math.min(od + p.nick.length + 2, pole.value.length); pole.setSelectionRange(k, k);
+    zamknijP(); poWstawieniu(); pole.focus();
+  }
+  function klawisz(e) {   // true = obsłużone przez podpowiedzi
+    if (el.hidden || !L.length || e.isComposing) return false;
+    if (e.key === 'ArrowDown') { e.preventDefault(); i = (i + 1) % L.length; rysuj(); return true; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); i = (i - 1 + L.length) % L.length; rysuj(); return true; }
+    if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { e.preventDefault(); wstaw(L[i]); return true; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); zamknijP(); return true; }
+    return false;
+  }
+  pole.addEventListener('input', aktualizuj);
+  pole.addEventListener('click', aktualizuj);
+  pole.addEventListener('blur', () => setTimeout(zamknijP, 150));
+  return { el, klawisz };
+}
+function sekcjaKomentarzy(t, poZmianie) {
+  const wolno = !!(me.profile?.zatwierdzony || me.profile?.admin);
+  const sekcja = h('section', { class: 'kom' });
+  sekcja.zamknijKanal = () => {};
+  if (!wolno) { sekcja.append(h('h3', null, 'Komentarze'), h('div', { class: 'mu' }, 'Komentarze zobaczysz i dodasz po zatwierdzeniu konta.')); return sekcja; }
+  const kom = new Map(), nicki = new Map();
+  const licz = h('span', { class: 'mu' });
+  const lista = h('div', { class: 'komlista' });
+  const pusto = h('div', { class: 'mu kompusto' }, 'Ładowanie komentarzy…');
+  const pole = h('textarea', { rows: '2', maxlength: String(KOM_MAX), placeholder: 'Skomentuj ten trade… (@ — oznacz kogoś, Enter — wyślij, Shift+Enter — nowa linia)' });
+  const licznik = h('span', { class: 'mu czlicz' }, '0/' + KOM_MAX);
+  const btn = h('button', { class: 'btn sm', onclick: () => wyslij() }, 'Dodaj komentarz');
+  const podp = podpowiedziNickow(pole, nicki, KOM_MAX, () => { licznik.textContent = pole.value.length + '/' + KOM_MAX; });
+  sekcja.append(h('h3', null, 'Komentarze ', licz), lista, pusto,
+    h('div', { class: 'komform czform' }, podp.el, pole, h('div', { class: 'czdol' }, licznik, btn)));
+  const odswiez = () => {
+    const n = kom.size;
+    licz.textContent = n ? '(' + n + ')' : '';
+    pusto.textContent = 'Brak komentarzy — napisz pierwszy.'; pusto.hidden = n > 0;
+    if (poZmianie) poZmianie(n);
+  };
+  const profil = async id => {
+    if (!nicki.has(id)) { const { data } = await sb.from('profiles').select('id,nick,avatar').eq('id', id).maybeSingle(); if (data) await adresyProf([data.avatar]); nicki.set(id, data || { id, nick: '?' }); }
+    return nicki.get(id);
+  };
+  function wiersz(k, p) {
+    const moj = k.user_id === me.user.id;
+    const moznaUsunac = moj || me.profile?.admin || t.user_id === me.user.id;
+    const { tresc, mnie } = tekstZOznaczeniami(k.tresc, nicki);
+    return h('div', { class: 'czmsg kommsg' + (moj ? ' moj' : '') + (mnie && !moj ? ' wzm' : '') },
+      h('div', { class: 'czmeta' }, awatar(p, 'mini'), h('a', { href: '#/profil/' + k.user_id, onclick: () => zamknij() }, p.nick),
+        h('span', { class: 'mu', title: plDate(k.created_at) }, temu(k.created_at)),
+        moznaUsunac ? h('button', { class: 'czdel', title: 'Usuń komentarz', 'aria-label': 'Usuń komentarz', onclick: () => usunKom(k.id) }, '×') : null),
+      h('div', { class: 'cztxt' }, tresc));
+  }
+  async function dodaj(k) {
+    if (kom.has(k.id)) return;
+    const p = await profil(k.user_id);
+    if (kom.has(k.id)) return;
+    const el = wiersz(k, p); el.dataset.czas = k.created_at; kom.set(k.id, el);
+    // wstaw w kolejności czasu (na żywo może przyjść coś starszego niż ostatni)
+    const nast = [...lista.children].find(x => x.dataset.czas > k.created_at);
+    if (nast) nast.before(el); else lista.append(el);
+    odswiez();
+  }
+  function zdejmij(id) { const el = kom.get(id); if (el) { el.remove(); kom.delete(id); odswiez(); } }
+  async function wczytaj() {
+    const { data, error } = await sb.from('komentarze').select('id,user_id,tresc,created_at').eq('trade_id', t.id).order('created_at', { ascending: true }).limit(500);
+    if (error) { pusto.textContent = polskiBlad(error); return; }
+    for (const k of data || []) await dodaj(k);
+    odswiez();
+  }
+  async function wyslij() {
+    const tx = pole.value.trim();
+    if (!tx || btn.disabled) return;
+    btn.disabled = true;
+    const { data, error } = await sb.from('komentarze').insert({ trade_id: t.id, tresc: tx }).select('id,user_id,tresc,created_at').single();
+    btn.disabled = false;
+    if (error) { toast(polskiBlad(error)); return; }
+    pole.value = ''; licznik.textContent = '0/' + KOM_MAX; pole.focus();
+    await dodaj(data);
+  }
+  async function usunKom(id) {
+    const { error } = await sb.from('komentarze').delete().eq('id', id);
+    if (error) { toast(polskiBlad(error)); return; }
+    zdejmij(id);
+  }
+  pole.addEventListener('keydown', e => {
+    if (podp.klawisz(e)) return;
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); wyslij(); }
+  });
+  pole.addEventListener('input', () => { licznik.textContent = pole.value.length + '/' + KOM_MAX; });
+  (async () => {
+    const { data } = await sb.from('profiles').select('id,nick,avatar');
+    await adresyProf((data || []).map(p => p.avatar));
+    for (const p of data || []) nicki.set(p.id, p);
+    await wczytaj();
+  })();
+  const kanal = sb.channel('kom-' + t.id + '-' + crypto.randomUUID())
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'komentarze', filter: 'trade_id=eq.' + t.id }, p => { if (p.new?.id && p.new.trade_id === t.id) dodaj(p.new); })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'komentarze' }, p => { if (p.old?.id) zdejmij(p.old.id); })
+    .subscribe();
+  sekcja.zamknijKanal = () => sb.removeChannel(kanal);
+  return sekcja;
 }
 
 // ---------- okno ----------
