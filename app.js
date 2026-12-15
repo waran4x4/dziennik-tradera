@@ -54,6 +54,7 @@ function polskiBlad(e) {
   if (/already registered|already exists/i.test(m)) return 'Konto z tym adresem już istnieje.';
   if (/Password should be at least|weak_password|password.*(short|length)/i.test(m)) return 'Hasło jest za słabe — minimum 10 znaków, najlepiej litery, cyfry i znak specjalny.';
   if (/rate limit|too many/i.test(m)) return 'Za dużo prób — odczekaj chwilę.';
+  if (/should be different|same_password/i.test(m)) return 'Nowe hasło musi być inne niż obecne.';
   if (/Signups not allowed/i.test(m)) return 'Rejestracja jest wyłączona — poproś administratora o konto.';
   if (/Database error saving new user/i.test(m)) return 'Nie udało się założyć konta (np. zajęty nick). Spróbuj innego nicku.';
   if (/Failed to fetch|NetworkError/i.test(m)) return 'Brak połączenia z serwerem.';
@@ -171,7 +172,7 @@ async function wczytajMnie() {
   try { await adresyProf([profile?.avatar, profile?.banner]); } catch (_) {}
   me = { user: session.user, profile };
 }
-sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { me = null; usunCzat(); usunPowiadomienia(); wyczyscUrls(); route(); } });
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { me = null; hasloSprawdzone = false; usunCzat(); usunPowiadomienia(); wyczyscUrls(); route(); } });
 
 // ---------- ekran logowania / rejestracji ----------
 function ekranLogowania() {
@@ -1217,6 +1218,7 @@ function widokUstawien() {
     const { error } = await sb.auth.updateUser({ password: p1.value });
     if (error) { e2.textContent = polskiBlad(error); return; }
     p1.value = p2.value = ''; toast('Hasło zmienione.');
+    sb.rpc('haslo_zmienione').then(() => {});
   } }, 'Zmień hasło');
   $('#app').replaceChildren(uklad('ustawienia', h('h1', null, 'Ustawienia'),
     boxWyglad(),
@@ -1262,6 +1264,74 @@ function edytujProfil(u) {
         zamknij(); toast('Zapisano.'); await wczytajMnie(); route();
       } }, 'Zapisz'))));
 }
+// hasło tymczasowe: 12 znaków bez mylących (0/O, 1/l/I), w grupach po 4, zawsze z literą i cyfrą
+function losoweHaslo() {
+  const z = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (;;) {
+    const s = [...crypto.getRandomValues(new Uint8Array(12))].map(x => z[x % z.length]).join('');
+    if (/[A-Za-z]/.test(s) && /[0-9]/.test(s)) return s.slice(0, 4) + '-' + s.slice(4, 8) + '-' + s.slice(8);
+  }
+}
+async function kopiujTekst(t, pole) {
+  try { await navigator.clipboard.writeText(t); toast('Skopiowano hasło.'); }
+  catch (_) { if (pole) { pole.focus(); pole.select(); } toast('Zaznaczone — skopiuj Ctrl+C.'); }
+}
+function ustawHaslo(u) {
+  const pole = h('input', { type: 'text', class: 'mono', maxlength: 72, autocomplete: 'off', spellcheck: 'false', value: losoweHaslo() });
+  const err = h('div', { class: 'err' });
+  const btn = h('button', { class: 'btn', onclick: async () => {
+    err.textContent = '';
+    const v = pole.value;
+    if (v.length < 10 || !/[A-Za-z]/.test(v) || !/[0-9]/.test(v)) { err.textContent = 'Hasło: co najmniej 10 znaków, w tym litery i cyfry.'; return; }
+    btn.disabled = true;
+    const r = await sb.rpc('admin_ustaw_haslo', { uid: u.id, nowe: v });
+    btn.disabled = false;
+    if (r.error) { err.textContent = polskiBlad(r.error); return; }
+    const pokaz = h('div', { class: 'haslo' }, v);
+    okno(h('div', null, h('h2', null, 'Hasło ustawione'),
+      h('div', { class: 'mu' }, 'Przekaż je ' + u.nick + ' prywatnie (nie na czacie dziennika). Logowanie: e-mail ' + (u.email || '') + ' i to hasło. Przy pierwszym logowaniu strona poprosi o ustawienie własnego.'),
+      pokaz,
+      h('div', { class: 'acts' }, h('button', { class: 'btn ghost', onclick: () => kopiujTekst(v) }, 'Kopiuj'),
+        h('button', { class: 'btn', onclick: zamknij }, 'Gotowe'))));
+  } }, 'Ustaw hasło');
+  okno(h('div', null, h('h2', null, 'Nowe hasło: ' + u.nick),
+    h('div', { class: 'mu' }, 'Dla kogoś, kto zapomniał hasła. Stare hasło przestanie działać, a ' + u.nick + ' zostanie wylogowany ze wszystkich urządzeń. Przy następnym logowaniu strona poprosi o ustawienie własnego hasła.'),
+    h('label', { class: 'f' }, h('span', null, 'Hasło tymczasowe (min. 10 znaków, litery i cyfry)'), pole),
+    h('div', { class: 'acts lewo' }, h('button', { class: 'btn ghost sm', onclick: () => { pole.value = losoweHaslo(); } }, 'Wylosuj inne'),
+      h('button', { class: 'btn ghost sm', onclick: () => kopiujTekst(pole.value, pole) }, 'Kopiuj')),
+    err,
+    h('div', { class: 'acts' }, h('button', { class: 'btn ghost', onclick: zamknij }, 'Anuluj'), btn)));
+}
+// po zalogowaniu hasłem tymczasowym od admina — prośba o własne hasło
+let hasloSprawdzone = false;
+async function sprawdzHasloTymczasowe() {
+  if (hasloSprawdzone || !me?.user) return;
+  hasloSprawdzone = true;
+  const { data, error } = await sb.rpc('czy_haslo_tymczasowe');
+  if (!error && data) setTimeout(oknoWlasneHaslo, 400);
+}
+function oknoWlasneHaslo() {
+  const p1 = h('input', { type: 'password', autocomplete: 'new-password', maxlength: 72 });
+  const p2 = h('input', { type: 'password', autocomplete: 'new-password', maxlength: 72 });
+  const err = h('div', { class: 'err' });
+  const btn = h('button', { class: 'btn', onclick: async () => {
+    err.textContent = '';
+    if (p1.value.length < 10 || !/[A-Za-z]/.test(p1.value) || !/[0-9]/.test(p1.value)) { err.textContent = 'Hasło: co najmniej 10 znaków, w tym litery i cyfry.'; return; }
+    if (p1.value !== p2.value) { err.textContent = 'Hasła się różnią.'; return; }
+    btn.disabled = true;
+    const { error } = await sb.auth.updateUser({ password: p1.value });
+    btn.disabled = false;
+    if (error) { err.textContent = polskiBlad(error); return; }
+    await sb.rpc('haslo_zmienione');
+    zamknij(); toast('Hasło ustawione — od teraz logujesz się nowym.');
+  } }, 'Ustaw hasło');
+  okno(h('div', null, h('h2', null, 'Ustaw własne hasło'),
+    h('div', { class: 'mu' }, 'Logujesz się hasłem tymczasowym od admina. Ustaw teraz własne — tymczasowe przestanie wtedy działać.'),
+    h('label', { class: 'f' }, h('span', null, 'Nowe hasło (min. 10 znaków, litery i cyfry)'), p1),
+    h('label', { class: 'f' }, h('span', null, 'Powtórz'), p2), err,
+    h('div', { class: 'acts' }, h('button', { class: 'btn ghost', onclick: zamknij }, 'Później'), btn)));
+  setTimeout(() => p1.focus(), 50);
+}
 async function widokAdmina() {
   if (!me.profile?.admin) { location.hash = ''; return; }
   const [{ data: lista, error }, { data: kod }] = await Promise.all([sb.rpc('admin_lista'), sb.rpc('admin_kod')]);
@@ -1280,6 +1350,7 @@ async function widokAdmina() {
     const akcje = h('td', { class: 'akcje' },
       h('button', { class: 'btn ghost sm', onclick: () => location.hash = '#/profil/' + u.id }, 'Profil'),
       h('button', { class: 'btn ghost sm', onclick: () => edytujProfil(u) }, 'Edytuj'),
+      !ja && !u.admin ? h('button', { class: 'btn ghost sm', onclick: () => ustawHaslo(u) }, 'Ustaw hasło') : null,
       !u.zatwierdzony ? h('button', { class: 'btn sm', onclick: () => rpc('admin_ustaw', { uid: u.id, p_zatwierdzony: true }, 'Zatwierdzono ' + u.nick + '.') }, 'Zatwierdź') : null,
       u.zatwierdzony && !ja ? h('button', { class: 'btn ghost sm', onclick: () => potwierdz('Zablokować ' + u.nick + '?', 'Konto zostanie, ale nie zobaczy innych i nie doda trade’ów, dopóki go nie odblokujesz. Jego trade’y przestaną być widoczne dla innych.', 'Zablokuj', () => rpc('admin_ustaw', { uid: u.id, p_zatwierdzony: false }, 'Zablokowano ' + u.nick + '.')) }, 'Zablokuj') : null,
       !ja ? h('button', { class: 'btn ghost sm', onclick: () => potwierdz((u.admin ? 'Odebrać admina ' : 'Nadać admina ') + u.nick + '?', u.admin ? 'Straci dostęp do tego panelu i cudzych trade’ów.' : 'Dostanie takie same uprawnienia jak Ty: wgląd we wszystko, usuwanie trade’ów i kont, zmianę kodu.', u.admin ? 'Odbierz' : 'Nadaj', () => rpc('admin_ustaw', { uid: u.id, p_admin: !u.admin }, 'Zmieniono uprawnienia.')) }, u.admin ? 'Odbierz admina' : 'Nadaj admina') : null,
@@ -1301,6 +1372,7 @@ async function route() {
   zapewnijCzat();
   zapewnijPowiadomienia();
   if (powEl) powEl.zamknijPanel();
+  sprawdzHasloTymczasowe();
   const [, a, b] = (location.hash || '').split('/');
   const nr = (route.nr = (route.nr || 0) + 1);
   // przy przechodzeniu między zakładkami nie zasłaniamy strony — tylko cienki pasek u góry, jeśli trwa to dłużej
