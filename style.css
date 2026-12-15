@@ -220,3 +220,45 @@ textarea.kod{height:300px;min-height:160px;margin-top:12px;font:12px/1.45 ui-mon
 .tcdol{display:flex;align-items:center;gap:8px}
 .kombadge{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--mu);flex:none}
 .kombadge svg{width:14px;height:14px}
+/* v18: powiadomienia — dzwonek w nagłówku i panel wysuwany z prawej */
+.dzwonek{position:relative;display:inline-flex;align-items:center;justify-content:center;width:40px;height:36px;padding:0;flex:none}
+.dzwonek svg{width:19px;height:19px}
+.dzwonek.on{border-color:var(--ac);color:var(--ac)}
+.powbadge{position:absolute;top:-7px;right:-7px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:var(--rd);color:#fff;font-size:11px;font-weight:700;line-height:15px;text-align:center;border:2px solid var(--bg);box-sizing:border-box}
+.powtlo{position:fixed;inset:0;z-index:70;background:rgba(3,5,9,.55);opacity:0;pointer-events:none;transition:opacity .22s}
+.powtlo.open{opacity:1;pointer-events:auto}
+.pow{position:fixed;top:0;right:0;bottom:0;z-index:71;width:min(420px,100vw);background:var(--pan);border-left:1px solid var(--bd);box-shadow:-18px 0 44px rgba(0,0,0,.55);display:flex;flex-direction:column;transform:translateX(100%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s linear .26s}
+.pow.open{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s}
+@media (prefers-reduced-motion:reduce){.pow,.pow.open,.powtlo{transition:none}}
+body.powotw{overflow:hidden}
+.powhead{display:flex;align-items:center;gap:10px;padding:14px 14px 14px 18px;border-bottom:1px solid var(--bd)}
+.powhead>svg{width:18px;height:18px;color:var(--ac);flex:none}
+.powhead h2{margin:0;font-size:17px;flex:1}
+.powhead .btn.potw{border-color:#7c2b31;color:#ffb4b0}
+.powx{background:none;border:0;color:var(--mu);font-size:24px;line-height:1;cursor:pointer;padding:2px 6px;border-radius:6px}
+.powx:hover{color:var(--tx);background:var(--pan2)}
+.powbody{flex:1;overflow-y:auto;overscroll-behavior:contain}
+.powlista{display:flex;flex-direction:column;gap:2px;padding:6px}
+.powel{position:relative;display:flex;align-items:flex-start;gap:11px;padding:11px 30px 11px 12px;border-radius:10px;cursor:pointer;outline:none}
+.powel:hover,.powel:focus-visible{background:var(--pan2)}
+.powel:focus-visible{box-shadow:inset 0 0 0 2px var(--ac)}
+.powel.nowe{background:#142039}
+.powel.nowe:hover{background:#18284a}
+.powel.nowe::after{content:'';position:absolute;right:12px;bottom:14px;width:8px;height:8px;border-radius:50%;background:var(--ac)}
+.powel .avatar{width:40px;height:40px;font-size:16px}
+.powsys{background:linear-gradient(135deg,#1d5c4a,#22b38a)}
+.powsys svg{width:20px;height:20px;color:#fff}
+.powtresc{min-width:0;flex:1}
+.powlinia{font-size:14px;line-height:1.4}
+.powlinia b{font-weight:700}
+.powcytat{margin-top:6px;font-size:13.5px;line-height:1.45;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:6px 9px;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.powmeta{font-size:12px;margin-top:5px}
+.powdel{position:absolute;top:9px;right:7px;background:none;border:0;color:var(--mu);cursor:pointer;font-size:17px;line-height:1;padding:0 3px;opacity:0;transition:opacity .15s}
+.powel:hover .powdel,.powdel:focus-visible{opacity:1}
+.powdel:hover{color:var(--rd)}
+@media (hover:none){.powdel{opacity:.7}}
+.powpusto{text-align:center;padding:42px 22px;font-size:14px}
+.powstopka{padding:6px 0 16px;text-align:center}
+.blysk{animation:blysk 2.2s ease-out}
+@keyframes blysk{0%,35%{box-shadow:0 0 0 2px var(--ac);background:#1b2b4d}100%{box-shadow:0 0 0 0 transparent}}
+@media (max-width:640px){.pow{width:100vw;border-left:0}.powhead{padding:12px 10px 12px 14px}}
