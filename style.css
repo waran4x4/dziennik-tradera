@@ -262,3 +262,7 @@ body.powotw{overflow:hidden}
 .blysk{animation:blysk 2.2s ease-out}
 @keyframes blysk{0%,35%{box-shadow:0 0 0 2px var(--ac);background:#1b2b4d}100%{box-shadow:0 0 0 0 transparent}}
 @media (max-width:640px){.pow{width:100vw;border-left:0}.powhead{padding:12px 10px 12px 14px}}
+/* v19: hasło tymczasowe ustawiane przez admina */
+input.mono{font-family:Consolas,'Courier New',monospace;letter-spacing:.5px}
+.haslo{font-family:Consolas,'Courier New',monospace;font-size:20px;letter-spacing:1px;padding:12px;margin:12px 0;background:var(--bg);border:1px solid var(--bd);border-radius:8px;text-align:center;user-select:all;word-break:break-all}
+.acts.lewo{justify-content:flex-start;margin-top:-4px}
