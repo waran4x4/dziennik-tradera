@@ -171,7 +171,7 @@ async function wczytajMnie() {
   try { await adresyProf([profile?.avatar, profile?.banner]); } catch (_) {}
   me = { user: session.user, profile };
 }
-sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { me = null; usunCzat(); wyczyscUrls(); route(); } });
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { me = null; usunCzat(); usunPowiadomienia(); wyczyscUrls(); route(); } });
 
 // ---------- ekran logowania / rejestracji ----------
 function ekranLogowania() {
@@ -259,6 +259,7 @@ function uklad(aktywny, ...tresc) {
     svgIkona('M3 17l6-6 4 4 8-8M15 7h6v6'), 'Wykres NQ · Skilling');
   const top = h('div', { class: 'top' }, h('a', { class: 'logo', href: '#/' }, 'Dziennik ', h('b', null, 'tradera')), nav, wykres, h('div', { class: 'sp' }),
     me.profile?.zatwierdzony ? h('button', { class: 'btn', onclick: () => formularz() }, '+ Dodaj trade') : null,
+    powEl ? powEl.przycisk : null,
     menuKonta(aktywny === 'moj' || aktywny === 'ustawienia'));
   const banner = me.profile && !me.profile.zatwierdzony
     ? h('div', { class: 'banner' }, 'Twoje konto czeka na zatwierdzenie przez administratora. Do tego czasu nie widzisz innych i nie możesz dodawać trade’ów.') : null;
@@ -458,8 +459,216 @@ function panelCzatu() {
       if (ok && !pierwszeLaczenie) wczytaj(false);   // po ponownym połączeniu dociągnij to, co przyszło w przerwie
     });
   panel.zamknijKanal = () => sb.removeChannel(kanal);
+  // z powiadomienia: otwórz czat i podświetl wiadomość (jeśli jest wśród wczytanych)
+  panel.pokaz = id => {
+    przelacz(true);
+    setTimeout(() => { const el = wiad.get(id); if (!el) return; el.scrollIntoView({ block: 'center' }); el.classList.remove('blysk'); void el.offsetWidth; el.classList.add('blysk'); }, 330);
+  };
   if (otwarty) przelacz(true);
   return panel;
+}
+
+// ---------- powiadomienia (dzwonek w nagłówku, panel wysuwany z prawej) ----------
+const IKONA_DZWONEK = 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0';
+const IKONA_OK = 'M20 6L9 17l-5-5';
+const POW_OPIS = {
+  komentarz: 'skomentował(a) Twój trade',
+  wzmianka_kom: 'oznaczył(a) Cię w komentarzu',
+  watek: 'napisał(a) pod trade’em, który komentujesz',
+  wzmianka_czat: 'oznaczył(a) Cię na czacie',
+  nowe_konto: 'założył(a) konto — czeka na zatwierdzenie',
+  zatwierdzone: 'Twoje konto zostało zatwierdzone — witaj w ekipie!'
+};
+const POW_PUSTO = 'Nie masz powiadomień. Pojawią się tu komentarze pod Twoimi trade’ami, odpowiedzi w rozmowach i oznaczenia @nick.';
+const TYTUL = document.title.replace(/^\(\d+\+?\)\s*/, '') || 'Dziennik tradera';
+function ustawTytul(n) { document.title = (n ? '(' + (n > 99 ? '99+' : n) + ') ' : '') + TYTUL; }
+// „dziś, 17:04 · 5 min temu” / „wczoraj, 21:13” / „12.12, 09:30”
+function godzinaPow(iso) {
+  const d = new Date(iso), teraz = new Date(), wcz = new Date(teraz);
+  wcz.setDate(teraz.getDate() - 1);
+  const g = d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+  let s = d.toDateString() === teraz.toDateString() ? 'dziś, ' + g
+    : d.toDateString() === wcz.toDateString() ? 'wczoraj, ' + g
+    : d.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', ...(d.getFullYear() !== teraz.getFullYear() ? { year: 'numeric' } : {}) }) + ', ' + g;
+  const min = Math.floor((teraz - d) / 60000);
+  if (min < 60) s += ' · ' + (min < 1 ? 'przed chwilą' : min + ' min temu');
+  return s;
+}
+let powEl = null;
+function zapewnijPowiadomienia() { if (powEl || !me?.user) return; powEl = panelPowiadomien(); document.body.append(powEl.tlo, powEl.panel); }
+function usunPowiadomienia() { if (!powEl) return; try { powEl.zamknijKanal(); } catch (_) {} powEl.tlo.remove(); powEl.panel.remove(); powEl = null; ustawTytul(0); }
+function panelPowiadomien() {
+  const NA_RAZ = 30, poz = new Map(), nicki = new Map(), trejdy = new Map();
+  let nieprz = 0, otwarty = false, zaladowane = false, laduje = null, najstarsza = null, pierwsze = true, tLicz = 0, tPotw = 0;
+  const znaczek = h('span', { class: 'powbadge', hidden: true });
+  const przycisk = h('button', { class: 'btn ghost dzwonek', type: 'button', title: 'Powiadomienia', 'aria-label': 'Powiadomienia', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
+    onclick: e => { e.stopPropagation(); przelacz(); } }, svgIkona(IKONA_DZWONEK), znaczek);
+  const tlo = h('div', { class: 'powtlo', onclick: () => przelacz(false) });
+  const lista = h('div', { class: 'powlista' });
+  const pusto = h('div', { class: 'mu powpusto' }, 'Ładowanie…');
+  const starsze = h('button', { class: 'btn ghost sm', hidden: true, onclick: () => wczytaj(true) }, 'Pokaż starsze');
+  const wyczysc = h('button', { class: 'btn ghost sm', hidden: true, onclick: () => wyczyscWszystkie() }, 'Wyczyść wszystkie');
+  const zamk = h('button', { class: 'powx', 'aria-label': 'Zamknij powiadomienia', onclick: () => przelacz(false) }, '×');
+  const panel = h('aside', { class: 'pow', role: 'dialog', 'aria-label': 'Powiadomienia' },
+    h('div', { class: 'powhead' }, svgIkona(IKONA_DZWONEK), h('h2', null, 'Powiadomienia'), wyczysc, zamk),
+    h('div', { class: 'powbody' }, lista, pusto, h('div', { class: 'powstopka' }, starsze)));
+  function licznik() {
+    znaczek.textContent = nieprz > 99 ? '99+' : String(nieprz); znaczek.hidden = !nieprz;
+    przycisk.setAttribute('aria-label', nieprz ? 'Powiadomienia — nowe: ' + nieprz : 'Powiadomienia');
+    ustawTytul(nieprz);
+  }
+  async function odswiezLicznik() {
+    const { count, error } = await sb.from('powiadomienia').select('id', { count: 'exact', head: true }).eq('user_id', me.user.id).eq('przeczytane', false);
+    if (error) return;
+    if (otwarty) { nieprz = 0; if (count) oznaczPrzeczytane(); } else nieprz = count || 0;
+    licznik();
+  }
+  const odswiezPozniej = () => { clearTimeout(tLicz); tLicz = setTimeout(odswiezLicznik, 400); };
+  const oznaczPrzeczytane = () => sb.from('powiadomienia').update({ przeczytane: true }).eq('user_id', me.user.id).eq('przeczytane', false).then(() => {});
+  const odswiezPusto = () => { if (zaladowane) pusto.textContent = POW_PUSTO; pusto.hidden = poz.size > 0; wyczysc.hidden = poz.size === 0; };
+  async function nickiStart() {
+    const { data } = await sb.from('profiles').select('id,nick,avatar');
+    await adresyProf((data || []).map(p => p.avatar));
+    for (const p of data || []) nicki.set(p.id, p);
+  }
+  const profil = async id => {
+    if (!id) return null;
+    if (!nicki.has(id)) { const { data } = await sb.from('profiles').select('id,nick,avatar').eq('id', id).maybeSingle(); if (data) await adresyProf([data.avatar]); nicki.set(id, data || null); }
+    return nicki.get(id);
+  };
+  async function dociagnijTrejdy(L) {
+    const ids = [...new Set(L.map(n => n.trade_id).filter(id => id && !trejdy.has(id)))];
+    if (!ids.length) return;
+    const { data } = await sb.from('trades').select('id,user_id,symbol,typ,wynik,rr,zysk,open_utc,created_at,setup,notatka,zrzut1,zrzut2').in('id', ids);
+    for (const t of data || []) trejdy.set(t.id, t);
+    for (const id of ids) if (!trejdy.has(id)) trejdy.set(id, null);
+  }
+  function opisTrejda(t) {
+    const wl = t.user_id === me.user.id ? 'Twój' : (nicki.get(t.user_id)?.nick || '');
+    return kier(t).toUpperCase() + ' ' + (t.symbol || '') + (wl ? ' (' + wl + ')' : '');
+  }
+  const nickAutora = n => nicki.get(n.autor_id)?.nick || (n.typ === 'nowe_konto' ? n.tresc : 'Ktoś');
+  function wiersz(n) {
+    const sys = n.typ === 'zatwierdzone';
+    const nick = nickAutora(n);
+    const ikona = sys ? h('div', { class: 'avatar powsys' }, svgIkona(IKONA_OK)) : awatar(nicki.get(n.autor_id) || { nick });
+    const cytat = ['komentarz', 'wzmianka_kom', 'watek', 'wzmianka_czat'].includes(n.typ) && n.tresc
+      ? h('div', { class: 'powcytat' }, tekstZOznaczeniami(n.tresc, nicki).tresc) : null;
+    // klik w @nick w cytacie prowadzi do profilu, a nie otwiera powiadomienia
+    if (cytat) cytat.addEventListener('click', e => { if (e.target.closest('a')) { e.stopPropagation(); przelacz(false); } });
+    const czas = h('time', { datetime: n.created_at, title: plDate(n.created_at) }, godzinaPow(n.created_at));
+    const t = n.trade_id ? trejdy.get(n.trade_id) : null;
+    const el = h('div', { class: 'powel' + (n.przeczytane ? '' : ' nowe'), role: 'button', tabindex: '0', onclick: () => otworz(n),
+        onkeydown: e => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); otworz(n); } } },
+      ikona,
+      h('div', { class: 'powtresc' },
+        h('div', { class: 'powlinia' }, sys ? null : h('b', null, nick), sys ? null : ' ', POW_OPIS[n.typ] || 'nowe powiadomienie'),
+        cytat,
+        h('div', { class: 'mu powmeta' }, czas, t ? ' · ' + opisTrejda(t) : (n.trade_id ? ' · trade niedostępny' : ''))),
+      h('button', { class: 'powdel', title: 'Usuń powiadomienie', 'aria-label': 'Usuń powiadomienie', onclick: e => { e.stopPropagation(); usunJedno(n.id); } }, '×'));
+    el.dataset.czas = n.created_at; el.czas = czas;
+    return el;
+  }
+  async function dodaj(n) {
+    if (poz.has(n.id)) return;
+    await Promise.all([profil(n.autor_id), dociagnijTrejdy([n])]);
+    if (poz.has(n.id)) return;
+    const el = wiersz(n); poz.set(n.id, { n, el });
+    const nast = [...lista.children].find(x => x.dataset.czas < n.created_at);
+    if (nast) nast.before(el); else lista.append(el);
+    odswiezPusto();
+  }
+  function zdejmij(id) { const x = poz.get(id); if (x) { x.el.remove(); poz.delete(id); odswiezPusto(); } if (nieprz) odswiezPozniej(); }
+  async function wczytaj(tylkoStarsze) {
+    let q = sb.from('powiadomienia').select('id,typ,autor_id,trade_id,komentarz_id,czat_id,tresc,przeczytane,created_at')
+      .eq('user_id', me.user.id).order('created_at', { ascending: false }).limit(NA_RAZ);
+    if (tylkoStarsze && najstarsza) q = q.lt('created_at', najstarsza);
+    starsze.disabled = true;
+    const { data, error } = await q;
+    starsze.disabled = false;
+    if (error) { pusto.textContent = polskiBlad(error); pusto.hidden = false; return; }
+    const L = data || [];
+    if (L.length) { const o = L[L.length - 1].created_at; if (!najstarsza || o < najstarsza) najstarsza = o; }
+    await dociagnijTrejdy(L);
+    for (const n of L) await dodaj(n);
+    if (tylkoStarsze || !zaladowane) starsze.hidden = L.length < NA_RAZ;
+    zaladowane = true; odswiezPusto();
+  }
+  async function przelacz(stan = !otwarty) {
+    if (stan === otwarty) return;
+    otwarty = stan;
+    panel.classList.toggle('open', otwarty); tlo.classList.toggle('open', otwarty);
+    przycisk.classList.toggle('on', otwarty); przycisk.setAttribute('aria-expanded', String(otwarty));
+    document.body.classList.toggle('powotw', otwarty);
+    if (otwarty) {
+      zamknijMenuKonta();
+      setTimeout(() => { if (otwarty) zamk.focus({ preventScroll: true }); }, 60);
+      for (const { el } of poz.values()) el.czas.textContent = godzinaPow(el.dataset.czas);
+      // licznik zeruje się od razu; nowe zostają podświetlone, dopóki panel jest otwarty (w bazie oznaczamy je po wczytaniu listy)
+      nieprz = 0; licznik();
+      if (!zaladowane) { laduje = laduje || (async () => { await nickiStart(); await wczytaj(false); })(); await laduje; }
+      oznaczPrzeczytane();
+    } else {
+      for (const { n, el } of poz.values()) { n.przeczytane = true; el.classList.remove('nowe'); }
+      if (panel.contains(document.activeElement)) przycisk.focus({ preventScroll: true });
+    }
+  }
+  async function przyszlo(n) {
+    if (poz.has(n.id)) return;
+    if (n.typ === 'zatwierdzone') { try { await wczytajMnie(); route(); } catch (_) {} }
+    if (otwarty) { await dodaj(n); oznaczPrzeczytane(); return; }
+    nieprz++; licznik();
+    if (zaladowane) await dodaj(n); else await profil(n.autor_id);
+    toast(n.typ === 'zatwierdzone' ? POW_OPIS.zatwierdzone : nickAutora(n) + ' ' + (POW_OPIS[n.typ] || 'nowe powiadomienie'), 4000);
+  }
+  async function otworz(n) {
+    przelacz(false);
+    if (!n.przeczytane) { n.przeczytane = true; sb.from('powiadomienia').update({ przeczytane: true }).eq('id', n.id).then(() => {}); }
+    if (n.typ === 'nowe_konto') { location.hash = '#/admin'; return; }
+    if (n.typ === 'zatwierdzone') { location.hash = '#/'; return; }
+    if (n.typ === 'wzmianka_czat') { if (czatEl?.pokaz) czatEl.pokaz(n.czat_id); else toast('Czat jest dostępny po zatwierdzeniu konta.'); return; }
+    if (!n.trade_id) return;
+    if (!trejdy.get(n.trade_id)) { trejdy.delete(n.trade_id); await dociagnijTrejdy([n]); }
+    const t = trejdy.get(n.trade_id);
+    if (!t) { toast('Tego trade’a już nie ma albo nie masz do niego dostępu.'); return; }
+    const p = (await profil(t.user_id)) || { id: t.user_id, nick: '?' };
+    szczegoly(t, p, t.user_id === me.user.id, null, n.komentarz_id);
+  }
+  async function usunJedno(id) {
+    const { error } = await sb.from('powiadomienia').delete().eq('id', id);
+    if (error) { toast(polskiBlad(error)); return; }
+    zdejmij(id);
+  }
+  async function wyczyscWszystkie() {
+    if (!wyczysc.classList.contains('potw')) {
+      wyczysc.classList.add('potw'); wyczysc.textContent = 'Na pewno? Kliknij jeszcze raz';
+      clearTimeout(tPotw); tPotw = setTimeout(() => { wyczysc.classList.remove('potw'); wyczysc.textContent = 'Wyczyść wszystkie'; }, 3500);
+      return;
+    }
+    clearTimeout(tPotw); wyczysc.classList.remove('potw'); wyczysc.textContent = 'Wyczyść wszystkie';
+    const { error } = await sb.from('powiadomienia').delete().eq('user_id', me.user.id);
+    if (error) { toast(polskiBlad(error)); return; }
+    for (const { el } of poz.values()) el.remove();
+    poz.clear(); najstarsza = null; starsze.hidden = true; nieprz = 0; licznik(); odswiezPusto();
+  }
+  const esc = e => { if (otwarty && e.key === 'Escape') { e.preventDefault(); przelacz(false); } };
+  document.addEventListener('keydown', esc);
+  const kanal = sb.channel('pow-' + crypto.randomUUID())
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'powiadomienia', filter: 'user_id=eq.' + me.user.id }, p => { if (p.new?.id && p.new.user_id === me.user.id) przyszlo(p.new); })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'powiadomienia', filter: 'user_id=eq.' + me.user.id }, p => {
+      // przeczytane na innym urządzeniu / w innej karcie
+      const x = p.new?.id && poz.get(p.new.id);
+      if (x && p.new.przeczytane && !otwarty) { x.n.przeczytane = true; x.el.classList.remove('nowe'); }
+      if (!otwarty) odswiezPozniej();
+    })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'powiadomienia' }, p => { if (p.old?.id) zdejmij(p.old.id); })
+    .subscribe(st => {
+      if (st !== 'SUBSCRIBED') return;
+      if (!pierwsze) { odswiezLicznik(); if (zaladowane) wczytaj(false); }   // po ponownym połączeniu dociągnij to, co przyszło w przerwie
+      pierwsze = false;
+    });
+  odswiezLicznik();
+  return { przycisk, panel, tlo, zamknijPanel: () => przelacz(false), zamknijKanal: () => { sb.removeChannel(kanal); document.removeEventListener('keydown', esc); } };
 }
 
 // ---------- wykres NQ (widżet TradingView w ramce — bez obcych skryptów na naszej stronie) ----------
@@ -591,11 +800,11 @@ function kartaTrade(t, url, p, mine, autor, ileKom = 0) {
       h('div', { class: 'mu tcdol' }, h('span', null, plDate(t.open_utc) + ' · ' + sesja(t.open_utc)), kb),
       t.notatka ? h('div', { class: 'opis' }, t.notatka) : null));
 }
-async function szczegoly(t, p, mine, poZmianieKom) {
+async function szczegoly(t, p, mine, poZmianieKom, podswietl) {
   const url = await adresy([t.zrzut1, t.zrzut2]);
   const fig = (path, cap) => h('figure', null, h('figcaption', null, cap), path && url(path) ? h('img', { src: url(path), alt: cap, onclick: () => lightbox(url(path)) }) : h('div', { class: 'empty' }, 'brak'));
   const f = (l, v, c) => h('div', null, h('span', null, l), h('b', { class: c || '' }, v));
-  const kom = sekcjaKomentarzy(t, poZmianieKom);
+  const kom = sekcjaKomentarzy(t, poZmianieKom, podswietl);
   okno(h('div', null,
     h('h2', null, `${kier(t).toUpperCase()} ${t.symbol || ''} — ${t.wynik === 'ręczne' ? 'ręcznie' : (t.wynik || '')}`),
     h('div', { class: 'mu' }, `${p.nick} · ${plDate(t.open_utc)} · sesja ${sesja(t.open_utc)}`),
@@ -699,7 +908,7 @@ function podpowiedziNickow(pole, nicki, maks, poWstawieniu) {
   pole.addEventListener('blur', () => setTimeout(zamknijP, 150));
   return { el, klawisz };
 }
-function sekcjaKomentarzy(t, poZmianie) {
+function sekcjaKomentarzy(t, poZmianie, podswietl) {
   const wolno = !!(me.profile?.zatwierdzony || me.profile?.admin);
   const sekcja = h('section', { class: 'kom' });
   sekcja.zamknijKanal = () => {};
@@ -750,6 +959,11 @@ function sekcjaKomentarzy(t, poZmianie) {
     if (error) { pusto.textContent = polskiBlad(error); return; }
     for (const k of data || []) await dodaj(k);
     odswiez();
+    if (podswietl) {
+      const el = kom.get(podswietl);
+      if (el) setTimeout(() => { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('blysk'); }, 80);
+      else toast('Ten komentarz został już usunięty.');
+    }
   }
   async function wyslij() {
     const tx = pole.value.trim();
@@ -1085,6 +1299,8 @@ async function route() {
   if (!me) { $('#app').replaceChildren(ekranLogowania()); return; }
   if (!me.profile) await wczytajMnie();
   zapewnijCzat();
+  zapewnijPowiadomienia();
+  if (powEl) powEl.zamknijPanel();
   const [, a, b] = (location.hash || '').split('/');
   const nr = (route.nr = (route.nr || 0) + 1);
   // przy przechodzeniu między zakładkami nie zasłaniamy strony — tylko cienki pasek u góry, jeśli trwa to dłużej
